@@ -1,6 +1,31 @@
 # Mega Man X6 apworld — changelog
 
 
+## 0.5.0 — unreleased
+
+**The game no longer hands out its own items on top of the server's.** Until
+now an armor capsule still gave you its armor piece, a tank pickup its tank, a
+Heart Tank its +2, and the Mission Report every Part, Life Up and Energy Up a
+rescued Reploid carried — all underneath Archipelago, so a player could have
+the complete Blade Armor an hour before the Blade Armor Arms item existed, and
+the client's "holding back" messages described armor they were already
+wearing. Now a capsule, tank, Heart Tank or Reploid sends its check and gives
+nothing itself; everything you own came from the server, and what the client
+says you have is what you have. The pickups still animate and the capsule
+dialog still plays, exactly as on X5. Nothing is ever taken away: the client
+still only adds. Armor pieces that arrive from the server are announced by
+the next Mission Report, the same way the game announces its own. With
+`parts_in_pool` off, Parts are not items, so Reploids still hand them over
+exactly as in the base game. **Re-patch for this** — it is a disc change and seeds do not need regenerating. A disc
+patched by an older version keeps working with the new client, which will
+tell you it is one and that the game still grants on it.
+
+**`zero_unlock` is enforced.** Beating the Zero Nightmare no longer unlocks
+Zero on its own when he is an item; the cutscene still plays, and he becomes
+selectable when his item arrives. That includes the `all_mavericks_high_max_sigma`
+goal, whose route goes through that fight. Disc change, same re-patch.
+
+
 ## 0.4.1 — 2026-09-19
 
 **No re-patch.** Client-side only.

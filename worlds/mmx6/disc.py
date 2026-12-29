@@ -81,8 +81,122 @@ A1_EDITS: list[tuple[str, int, str, bytes, bytes]] = [
      bytes.fromhex("6000c290"), bytes.fromhex("ab00c290")),
 ]
 
+# ---- Vanilla grant suppression (issue 11) -----------------------------------
+# A1 decoupled the boss weapon and stopped. Every OTHER vanilla grant still
+# happened underneath the client - a capsule granted its armor piece, a tank
+# pickup granted the tank, a Heart Tank grew the gauge, and the Mission Report
+# handed out every Part, Life Up and Energy Up a rescued Reploid carried - so
+# a player held the complete Blade Armor an hour before the Blade Armor Arms
+# item existed, and the client's "holding back X" lines described an item the
+# player was already wearing. Diagnosed from a player's log, 2026-09-03.
+#
+# X5 answers this with injected stubs and a mailbox ring. X6 does not need
+# them, because every grant here is one store to a save byte and the store's
+# immediate can simply be pointed at the AP-owned block instead:
+#
+#   * the pickup still animates, consumes and plays its sound - nothing about
+#     the object's own path changes;
+#   * the bit it writes lands where the game never reads it, so no item is
+#     granted; and
+#   * that bit IS the check record the client reads, replacing the vanilla bit
+#     it read before. The mailbox, for free.
+#
+# Reploid rewards are not granted in-stage at all. ONE routine at the Mission
+# Report (ROCK+0x0D2190, front-end overlay, RAM 0x800EA1F0) applies all three
+# kinds, and each kind sits behind an "already have it" branch that skips both
+# the on-screen line and the grant. Making that branch unconditional takes
+# the same continue label a 1-up-only Reploid takes (ROCK+0x0D220C).
+#
+# Life Ups and Energy Ups are suppressed on EVERY seed, because the client owns
+# both gauges on every seed: with `reploid_checks` off they are not in the pool
+# and the option text promises gauges that stay at base size. Parts are
+# suppressed only under `parts_in_pool`. With that off the client never grants
+# a Part, so a suppressed report would remove all 24 from the game - the X5
+# rule is that an item AP does not own keeps working like the base game.
+#
+# Every edit is one word, in place, the A1 shape: same registers, a new
+# immediate; or a NOP in a `jal` delay slot; or a `bne` made unconditional
+# with its offset preserved. No free space, no trampoline, no injected code.
+# Each site was located by resolving every store into the save struct across
+# the EXE and every overlay (a base-register walk through lui/addiu/addu, plus
+# a hand read of the Mission Report routine, whose base arrives in a0) and
+# then reading the routine it sits in. No site has a second copy in ROCK -
+# each 8-word context was byte-searched.
+#
+# What stays vanilla, deliberately:
+#   * the Heart Tank RECORD bit (0x800CCF3C): still the check evidence and the
+#     spawn gate. Only the gauge increment goes - the client already writes
+#     the gauge absolutely from AP state, so after this there is nothing left
+#     for it to revoke;
+#   * 0x800CCF2F's Blade/Shadow bits: computed by vanilla logic from 0x39 at
+#     ROCK+0x0D8608 ((parts & 0x0F) == 0x0F -> |= 4, (parts & 0xF0) == 0xF0
+#     -> |= 2). With vanilla out of 0x39, that fires only when AP completes a
+#     set, which is exactly right;
+#   * the capsule spawn gate (0x8005126C reads 0x39) and the tank spawn gate
+#     (0x8004D9C8 reads 0x3A): a pickup whose item has not arrived keeps
+#     spawning, so a lost record just means "touch it again". The existing
+#     withholding rule is what keeps that true;
+#   * the tank handlers' "already have" loads (`lhu 0x6A`): a re-touch of a
+#     not-yet-delivered tank takes the FIRST-pickup path, which vanilla runs,
+#     not the "already have but somehow spawned" path, which it never does.
+#     So the tank record is `vanilla-at-touch | touched bit` and the client
+#     reads `record & ~vanilla` - see client.py;
+#   * the capsule dialog, the Reploid thank-you and the Zero Nightmare
+#     cutscene: flavour, same as X5's stub leaves them.
+AP_CAPSULE_RECORD = 0x800CCF7C                   # same bit layout as 0x39
+AP_CAPSULE_RECORD_OFF = AP_CAPSULE_RECORD - SAVE_BASE       # 0xAC
+AP_TANK_RECORD = 0x800CCF7E                      # halfword; byte 0x7F = bits
+AP_TANK_RECORD_OFF = AP_TANK_RECORD - SAVE_BASE             # 0xAE, even
+ARMOR_PARTS_OFF = 0x800CCF39 - SAVE_BASE         # 0x69
+TANKS_HALF_OFF = 0x800CCF3A - SAVE_BASE          # 0x6A, the `sh` the tanks use
+
+# The Mission Report's three "already have it" branches, ROCK container
+# offsets under the front-end delta 0x80018060. Type 1 is a Life Up (bit
+# 0x100 << n into the 0x6C word, gauge +2), type 2 an Energy Up (bit
+# 0x1000000 << n, weapon gauge +2), and the default branch a Part (word 0x70
+# |= mask). `bne v1, zero, +N` -> `beq zero, zero, +N`: opcode 5 -> 4, both
+# register fields cleared, offset untouched.
+GRANT_EDITS: list[tuple[str, int, str, bytes, bytes]] = [
+    # (label, where, region, vanilla, patched)
+    # Armor capsule: the one RMW of 0x39 in the game, both halves redirected
+    # so the record is pure. The grant table at 0x80078E08 is unchanged, so
+    # the record carries exactly the bit 0x39 would have.
+    ("armor capsule grant, load", 0x80051F5C, REGION_EXE,
+     bytes.fromhex("6900c390"), bytes.fromhex("ac00c390")),
+    ("armor capsule grant, store", 0x80051F6C, REGION_EXE,
+     bytes.fromhex("6900c3a0"), bytes.fromhex("ac00c3a0")),
+    # The four tanks. Sub Tanks (pickup ids 0x27/0x28 -> bits 12/13), W Tank
+    # (bit 14) and EX Tank (bit 15), each its own handler in the pickup
+    # dispatcher at 0x8004E26C. Only the store moves.
+    ("Sub Tank grant", 0x8004E4FC, REGION_EXE,
+     bytes.fromhex("6a00c2a4"), bytes.fromhex("ae00c2a4")),
+    ("W Tank grant", 0x8004E568, REGION_EXE,
+     bytes.fromhex("6a0002a6"), bytes.fromhex("ae0002a6")),
+    ("EX Tank grant", 0x8004E5A8, REGION_EXE,
+     bytes.fromhex("6a00e2a4"), bytes.fromhex("ae00e2a4")),
+    # Heart Tank: `sb v0, 0(a3)` = life gauge += 2, in the delay slot of the
+    # pickup's sound call. A NOP in a delay slot is legal; the record bit
+    # (written eight words earlier) and the live-HP top-up are untouched.
+    ("Heart Tank gauge increment", 0x8004E360, REGION_EXE,
+     bytes.fromhex("0000e2a0"), bytes(4)),
+    # The same shape for freestanding Energy Ups (pickup kind 1). All eight
+    # Energy Ups are Reploid-carried on this disc, so this handler should be
+    # unreachable; edited so that if one ever exists it cannot double-dip.
+    ("Energy Up gauge increment", 0x8004E3C4, REGION_EXE,
+     bytes.fromhex("0000e2a0"), bytes(4)),
+    ("Mission Report: Life Up reward", 0x0D22B4, REGION_ROCK,
+     bytes.fromhex("a3006014"), bytes.fromhex("a3000010")),
+    ("Mission Report: Energy Up reward", 0x0D23A0, REGION_ROCK,
+     bytes.fromhex("68006014"), bytes.fromhex("68000010")),
+    # The third reward type, Parts, is NOT here: see QOL_EDITS["parts_in_pool"].
+]
+
+# Everything the base patch declares, A1 and the grant suppression together.
+BASE_DECLARED: list[tuple[str, int, str, bytes, bytes]] = A1_EDITS + GRANT_EDITS
+
 BASE_EDITS: list[tuple[int, bytes, str]] = [
-    (where, patched, region) for _label, where, region, _van, patched in A1_EDITS
+    (where, patched, region)
+    for _label, where, region, _van, patched in BASE_DECLARED
 ]
 
 # ---- QoL disc edits ----------------------------------------------------------
@@ -199,6 +313,26 @@ QOL_EDITS: dict[str, list[tuple[str, int, str, bytes, bytes]]] = {
          bytes.fromhex("03000524"), bytes.fromhex("00000534")),
         ("Reploid caught, goes offscreen", 0x8004FC24, REGION_EXE,
          bytes.fromhex("04000524"), bytes.fromhex("00000534")),
+    ],
+    # Zero is an item, so the game must not hand him out on its own (issue
+    # 4). Beating the first Another Route boss - the Zero Nightmare - runs
+    # the screen handler at 0x8001E568, which does `0x800CCF2F |= 0x10` and
+    # queues the unlock cutscene. The `ori v1, v1, 0x10` becomes
+    # `ori v1, v1, 0`, the protect_reploids shape: the store still happens
+    # and writes the byte back unchanged. The cutscene still plays; Zero is
+    # selectable when the client ORs the bit in for the AP item. Grouped
+    # under the option so a seed that starts with Zero keeps vanilla.
+    "zero_unlock": [
+        ("Zero Nightmare unlocks Zero", 0x8001E5A0, REGION_EXE,
+         bytes.fromhex("10006334"), bytes.fromhex("00006334")),
+    ],
+    # The Mission Report's third reward type, in the same shape as the two in
+    # GRANT_EDITS. Grouped under the option because it must follow it: with
+    # Parts in the pool the game may not hand them out, and with Parts out of
+    # the pool the game is the only thing that can.
+    "parts_in_pool": [
+        ("Mission Report: Part reward", 0x0D2488, REGION_ROCK,
+         bytes.fromhex("2e006014"), bytes.fromhex("2e000010")),
     ],
     # Boot straight to the title. Four NOPs, no code moved.
     #
@@ -1285,7 +1419,7 @@ def apply_basepatch(rom: bytes, extra_edits: Iterable[tuple] = ()) -> bytes:
     # "this is the wrong disc" into a MemoryError, which says nothing useful.
     extras = [tuple(e) for e in extra_edits]
     checks = [(label, where, region, expect)
-              for label, where, region, expect, _p in A1_EDITS]
+              for label, where, region, expect, _p in BASE_DECLARED]
     checks += [(f"extra edit at {region}:0x{where:X}", where, region, e[3])
                for e in extras
                for where, _payload, region in [(e[0], e[1], e[2])]

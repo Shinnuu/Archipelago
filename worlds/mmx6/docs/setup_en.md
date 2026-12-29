@@ -184,6 +184,17 @@ guessing and sending checks you did not earn. **Collect any one check that is
 not one of the held ones and the rest are sent** — you no longer need to
 reconnect for it, and restarting the client will not release them by itself.
 
+**The game gives you nothing itself.** A capsule, a tank, a Heart Tank or a
+rescued Reploid sends its check and that is all — the pickup still animates
+and the capsule dialog still plays, but the item is whatever the seed put
+there, and it arrives from the server. Everything you own came through the
+client, so what the client says you have is what you have. The one exception
+is a seed with `parts_in_pool` off: Parts are not items there, so Reploids
+still hand them over at the Mission Report. (A disc patched by
+a version before 0.5.0 still hands out its own items; the client tells you if
+you are on one, and re-patching from your original disc fixes it without a
+new seed.)
+
 **Some items wait until you visit the place they belong.** An armor part or a
 tank you receive from someone else is not applied to your save until you have
 checked that part's own location, because setting the bit early stops the

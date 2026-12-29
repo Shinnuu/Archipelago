@@ -33,6 +33,18 @@ and one that sends checks nobody earned.
    record bits. That leaves `0x800CCF3C/3D/3F` purely player-collected, so
    detection off them cannot confuse an AP grant for a pickup.
 
+5. THE GAME GRANTS NOTHING AP OWNS (issue 11, discs patched from 0.5.0 on).
+   Until then a capsule still granted its armor piece, a tank pickup its
+   tank, a Heart Tank its +2, and the Mission Report every Part, Life Up and
+   Energy Up a rescued Reploid carried - underneath a client that only ever
+   ORs, so players double-dipped and every "holding back" line described an
+   item they were already wearing. The disc now sends those grants into two
+   AP record bytes (or drops them), which are what capsule and tank
+   detection read - see OFF_AP_CAPSULE_RECORD. Grants themselves are
+   unchanged: with vanilla out of the save bytes, OR-only IS "hold exactly
+   what the server sent", and nothing is ever cleared, so nothing the player
+   was shown is ever taken away.
+
 Telling this seed's save from another one, WITHOUT a stamp: X5 writes a
 seed/slot stamp into a spare save byte. X6 cannot copy that - its memcard
 re-serialises the save rather than copying it, so a byte that looks completely
@@ -293,6 +305,48 @@ PATCH_PROBE_PATCHED = bytes.fromhex("ab00a290")   # lbu v0, 0xab(a1)
 AP_WEAPONS = 0x800CCF7B
 OFF_AP_WEAPONS = _off(AP_WEAPONS)
 
+# ---- Vanilla grant suppression (issue 11) ----------------------------------
+# On a disc patched at this level the game no longer grants anything AP owns:
+# the capsule and tank pickups write their bit into these two record bytes
+# instead of the real save byte, Heart Tanks no longer grow the gauge, and the
+# Mission Report hands out no Life Up or Energy Up - nor any Part, on a seed
+# that has the Parts in its pool. The record bytes are
+# therefore the check evidence for capsules and tanks, replacing the vanilla
+# bits `_detect` read before - which, on such a disc, only the CLIENT ever
+# sets, so reading them would turn every AP grant into a phantom check.
+#
+# The capsule record is pure (both halves of the game's RMW are redirected).
+# The tank record is `vanilla-at-touch | touched bit`, because the handler's
+# "already have" load deliberately stays on the vanilla halfword so a re-touch
+# takes the ordinary first-pickup path. Reading `record & ~vanilla` gives the
+# touched-but-undelivered set for both: a bit in both is one AP granted, and
+# AP only grants after the location is checked (or after the goal).
+#
+# Neither byte persists to the memory card, and neither is zeroed by the
+# new-game initialiser. Both facts are fine because a record only ever means
+# "touched, not yet delivered": lose it and the pickup is still standing
+# there (its vanilla bit is still clear, so it still spawns); find a stale one
+# from another save and it could fabricate a check - so the client zeroes
+# both on the title screen and at its first sight of the disc in a session.
+AP_CAPSULE_RECORD = 0x800CCF7C
+OFF_AP_CAPSULE_RECORD = _off(AP_CAPSULE_RECORD)
+AP_TANK_RECORD = 0x800CCF7E                    # the `sh` target; bits in 0x7F
+OFF_AP_TANK_RECORD = _off(AP_TANK_RECORD)
+OFF_AP_TANK_RECORD_BITS = _off(0x800CCF7F)
+TANK_RECORD_MASK = 0xF0
+RECORD_SPAN = (OFF_AP_CAPSULE_RECORD, 4)      # 0x7C..0x7F, zeroed together
+
+# The capsule grant's store, in the static EXE, doubles as the probe for this
+# patch level, exactly as A1's site does for A1. A disc patched by a world
+# older than this carries A1 and not this, and the client must then keep
+# reading the vanilla bits or it would silently lose every capsule and tank
+# check on that disc.
+GRANT_PROBE_ADDR = 0x051F6C                  # RAM 0x80051F6C
+GRANT_PROBE_VANILLA = bytes.fromhex("6900c3a0")   # sb v1, 0x69(a2)
+GRANT_PROBE_PATCHED = bytes.fromhex("ac00c3a0")   # sb v1, 0xac(a2)
+
+SCREEN_GAME_START = 0x00
+
 GOAL_SIGMA = 0
 GOAL_ALL_MAVERICKS_SIGMA = 1
 GOAL_ALL_MAVERICKS_HIGH_MAX_SIGMA = 2
@@ -390,6 +444,15 @@ class MMX6Client(BizHawkClient):
         # None = not yet determined (a probe during boot reads zeros).
         # False specifically means "read the exact vanilla word".
         self.ap_patched: bool | None = None
+        # Same three states for the grant-suppression level of the patch:
+        # True = the game no longer grants anything AP owns and the record
+        # bytes are the check evidence; False = an older patch (or vanilla),
+        # read the vanilla bits as before; None = probe again.
+        self.grants_suppressed: bool | None = None
+        # Whether this session has zeroed the record bytes once. Until it
+        # has, nothing is detected from them - a stale record from another
+        # save must not become a check.
+        self.records_cleared = False
         self.capability_logged = False
         self.withheld_logged: set[str] = set()
         # How far into ctx.items_received the filler grants have got. None
@@ -503,9 +566,10 @@ class MMX6Client(BizHawkClient):
 
     async def validate_rom(self, ctx: "BizHawkClientContext") -> bool:
         try:
-            sig, probe = await bizhawk.read(ctx.bizhawk_ctx, [
+            sig, probe, grant_probe = await bizhawk.read(ctx.bizhawk_ctx, [
                 (EXE_SIG_ADDR, len(EXE_SIG), "MainRAM"),
                 (PATCH_PROBE_ADDR, 4, "MainRAM"),
+                (GRANT_PROBE_ADDR, 4, "MainRAM"),
             ])
         except bizhawk.RequestFailedError:
             return False
@@ -518,6 +582,8 @@ class MMX6Client(BizHawkClient):
              False: "VANILLA - weapons come from beating Mavericks",
              None: "UNDETERMINED, will re-probe in game"}[self.ap_patched],
             0x80000000 + PATCH_PROBE_ADDR, probe.hex())
+        self.grants_suppressed = self._classify_grant_probe(grant_probe)
+        self._log_grant_level()
 
         ctx.game = self.game
         ctx.items_handling = 0b111   # remote items, own-world items, start inv
@@ -538,6 +604,31 @@ class MMX6Client(BizHawkClient):
         if probe == PATCH_PROBE_VANILLA:
             return False
         return None
+
+    @staticmethod
+    def _classify_grant_probe(probe: bytes) -> bool | None:
+        """Same three states for the grant-suppression level (issue 11)."""
+        if probe == GRANT_PROBE_PATCHED:
+            return True
+        if probe == GRANT_PROBE_VANILLA:
+            return False
+        return None
+
+    def _log_grant_level(self) -> None:
+        if self.grants_suppressed is None:
+            return
+        if self.grants_suppressed:
+            logger.info(
+                "MMX6: vanilla pickups are suppressed on this disc - a capsule, "
+                "tank or Heart Tank sends its check and gives nothing itself, "
+                "and a Reploid's reward is given only if this seed left it out "
+                "of the item pool.")
+        elif self.ap_patched:
+            logger.warning(
+                "MMX6: this disc was patched by an older version of this "
+                "world. The game will still hand out its own armor pieces, "
+                "tanks and Parts on top of the server's items. Re-patch from "
+                "your original disc to fix that - no new seed is needed.")
 
     # ---- item accounting ---------------------------------------------------
 
@@ -618,8 +709,22 @@ class MMX6Client(BizHawkClient):
 
         beaten = save[OFF_BEATEN]
         hearts = save[OFF_HEARTS]
-        armor = save[OFF_ARMOR_PARTS]
-        tanks = save[OFF_TANKS]
+        if self.grants_suppressed:
+            # The game writes a touched capsule's or tank's bit into the AP
+            # record instead of the save byte, and only the client writes
+            # the save byte - so the record is the evidence and the save
+            # byte is subtracted (see OFF_AP_CAPSULE_RECORD). Until this
+            # session has zeroed the records once, nothing is read from
+            # them: a stale record from another save is not a check.
+            if not self.records_cleared:
+                armor = tanks = 0
+            else:
+                armor = save[OFF_AP_CAPSULE_RECORD] & ~save[OFF_ARMOR_PARTS]
+                tanks = (save[OFF_AP_TANK_RECORD_BITS] & ~save[OFF_TANKS]
+                         & TANK_RECORD_MASK)
+        else:
+            armor = save[OFF_ARMOR_PARTS]
+            tanks = save[OFF_TANKS]
 
         for stage in names.STAGES:
             bit = names.STAGE_BIT[stage]
@@ -627,9 +732,10 @@ class MMX6Client(BizHawkClient):
                 add(names.boss_location(stage))
             if hearts & bit:
                 add(names.heart_location(stage))
-            # Each stage holds exactly one armor part; its bit standing in for
-            # the capsule is safe because a granted part bit is withheld until
-            # this very location is checked.
+            # Each stage holds exactly one armor part. On an older disc its
+            # save bit stands in for the capsule, which is safe only because
+            # a granted part bit is withheld until this very location is
+            # checked; on a current disc the record bit is a real touch.
             if armor & names.ARMOR_PART_BIT[names.STAGE_ARMOR_PART[stage]]:
                 add(names.capsule_location(stage))
             tank_bit = names.TANK_BIT.get(stage)
@@ -1310,7 +1416,9 @@ class MMX6Client(BizHawkClient):
         """The bytes every check reads. Trust needs these stable across two
         polls, so a half-written or stale struct is never believed."""
         return bytes([save[OFF_PROGRESS], save[OFF_BEATEN], save[OFF_HEARTS],
-                      save[OFF_ARMOR_PARTS], save[OFF_TANKS]]) + \
+                      save[OFF_ARMOR_PARTS], save[OFF_TANKS],
+                      save[OFF_AP_CAPSULE_RECORD],
+                      save[OFF_AP_TANK_RECORD_BITS]]) + \
             save[OFF_REPLOIDS:OFF_REPLOIDS + reploids.REPLOID_BLOCK_LEN]
 
     async def game_watcher(self, ctx: "BizHawkClientContext") -> None:
@@ -1341,8 +1449,34 @@ class MMX6Client(BizHawkClient):
             if self.ap_patched is not None:
                 logger.info("MMX6: disc resolved to %s",
                             "AP-PATCHED" if self.ap_patched else "VANILLA")
+        if self.grants_suppressed is None:
+            try:
+                (probe,) = await bizhawk.read(
+                    ctx.bizhawk_ctx, [(GRANT_PROBE_ADDR, 4, "MainRAM")])
+            except bizhawk.RequestFailedError:
+                return
+            self.grants_suppressed = self._classify_grant_probe(probe)
+            self._log_grant_level()
 
         screen = save[OFF_SCREEN]
+
+        # Record housekeeping, BEFORE anything reads the records. The two
+        # record bytes are RAM-only and nothing in the game zeroes them, so a
+        # save loaded in the same emulator session as another could inherit
+        # its touches. Zero them at the title screen and once at first sight;
+        # a poll that zeroes them ends here, so the stale values it just read
+        # can never be detected from. What this can cost is one re-touch of a
+        # pickup that is visibly still standing there - see RECORD_SPAN.
+        if self.grants_suppressed:
+            start, length = RECORD_SPAN
+            stale = any(save[start:start + length])
+            if not self.records_cleared or (
+                    screen == SCREEN_GAME_START and stale):
+                self.records_cleared = True
+                if stale:
+                    await bizhawk.write(ctx.bizhawk_ctx, [
+                        (SAVE_BASE + start, bytes(length), "MainRAM")])
+                    return
         on_trusted_screen = screen in TRUSTED_SCREENS
         signature = self._check_signature(save)
         stable = signature == self.last_check_sig

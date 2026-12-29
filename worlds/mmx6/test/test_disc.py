@@ -62,6 +62,16 @@ class TestGeometry(unittest.TestCase):
             self.assertEqual(p & 0xFFFF, disc.AP_WEAPONS_OFF, label)
 
 
+def expected_changes() -> dict[int, int]:
+    """{disc offset: patched byte} for every byte the base patch changes."""
+    out: dict[int, int] = {}
+    for _label, where, region, van, pat in disc.BASE_DECLARED:
+        for i, (v, p) in enumerate(zip(van, pat)):
+            if v != p:
+                out[disc.addr_to_disc(where + i, region)] = p
+    return out
+
+
 @unittest.skipUnless(have_rom, "vanilla disc image not present")
 class TestAgainstTheRealDisc(unittest.TestCase):
     @classmethod
@@ -97,14 +107,22 @@ class TestAgainstTheRealDisc(unittest.TestCase):
         self.assertEqual(hashlib.md5(self.rom).hexdigest(), HASH_US_DEV)
         self.assertIn(HASH_US_DEV, ACCEPTED_HASHES)
 
-    def test_every_a1_site_holds_the_vanilla_bytes_we_expect(self) -> None:
-        for label, where, region, van, _pat in disc.A1_EDITS:
+    def test_every_base_site_holds_the_vanilla_bytes_we_expect(self) -> None:
+        for label, where, region, van, _pat in disc.BASE_DECLARED:
             off = disc.addr_to_disc(where, region)
             self.assertEqual(bytes(self.rom[off:off + len(van)]), van, label)
 
-    def test_the_patch_touches_three_sectors_and_one_byte_in_each(self) -> None:
+    def test_the_patch_touches_exactly_the_declared_bytes(self) -> None:
+        # Every changed user byte must be one a declared edit changes, every
+        # declared change must land, and every touched sector must carry new
+        # parity. Derived from BASE_DECLARED rather than stated as a count,
+        # so a new base site cannot pass by accident and an undeclared one
+        # cannot hide - the sector set is asserted explicitly below too.
         out = self.patch()
         self.assertEqual(len(out), len(self.rom))
+        expected = expected_changes()
+        self.assertEqual(sorted({o // disc.SECTOR_RAW for o in expected}),
+                         [211019, 211021, 211055, 211062, 211605, 211614])
 
         # Compare sector by sector rather than byte by byte. The obvious
         # version - a list comprehension over range(len(out)) - is a 600
@@ -115,16 +133,20 @@ class TestAgainstTheRealDisc(unittest.TestCase):
         sectors = [n for n in range(len(out) // disc.SECTOR_RAW)
                    if out[n * disc.SECTOR_RAW:(n + 1) * disc.SECTOR_RAW]
                    != self.rom[n * disc.SECTOR_RAW:(n + 1) * disc.SECTOR_RAW]]
-        self.assertEqual(len(sectors), 3, "patch changed the wrong sector count")
+        self.assertEqual(sectors,
+                         sorted({o // disc.SECTOR_RAW for o in expected}),
+                         "patch changed the wrong sectors")
 
         for sec in sectors:
             base = sec * disc.SECTOR_RAW
             differing = [i for i in range(disc.SECTOR_RAW)
                          if out[base + i] != self.rom[base + i]]
-            user = [i for i in differing
-                    if disc.USER_OFF <= i < disc.USER_OFF + disc.USER_LEN]
-            self.assertEqual(len(user), 1,
-                             f"sector {sec} changed {len(user)} user bytes")
+            user = {base + i for i in differing
+                    if disc.USER_OFF <= i < disc.USER_OFF + disc.USER_LEN}
+            self.assertEqual(user, {o for o in expected if o // disc.SECTOR_RAW == sec},
+                             f"sector {sec} changed bytes no edit declares")
+            for off in user:
+                self.assertEqual(out[off], expected[off])
             # EDC/ECC must be regenerated too, or the emulator's disc layer
             # error-corrects the edit straight back to vanilla.
             self.assertGreater(len(differing) - len(user), 0,
@@ -166,12 +188,12 @@ class TestAgainstTheRedumpImage(unittest.TestCase):
         self.assertEqual(hashlib.md5(self.rom).hexdigest(), HASH_US_REDUMP)
         self.assertIn(HASH_US_REDUMP, ACCEPTED_HASHES)
 
-    def test_every_a1_site_holds_the_vanilla_bytes_we_expect(self) -> None:
-        for label, where, region, van, _pat in disc.A1_EDITS:
+    def test_every_base_site_holds_the_vanilla_bytes_we_expect(self) -> None:
+        for label, where, region, van, _pat in disc.BASE_DECLARED:
             off = disc.addr_to_disc(where, region)
             self.assertEqual(bytes(self.rom[off:off + len(van)]), van, label)
 
-    def test_the_patch_touches_the_same_three_sectors(self) -> None:
+    def test_the_patch_touches_the_same_sectors(self) -> None:
         try:
             out = disc.apply_basepatch(self.rom)
         except MemoryError:
@@ -181,7 +203,7 @@ class TestAgainstTheRedumpImage(unittest.TestCase):
         sectors = [n for n in range(len(out) // disc.SECTOR_RAW)
                    if out[n * disc.SECTOR_RAW:(n + 1) * disc.SECTOR_RAW]
                    != self.rom[n * disc.SECTOR_RAW:(n + 1) * disc.SECTOR_RAW]]
-        self.assertEqual(sectors, [211019, 211021, 211614])
+        self.assertEqual(sectors, [211019, 211021, 211055, 211062, 211605, 211614])
         for where, payload, region in disc.BASE_EDITS:
             for i, b in enumerate(payload):
                 self.assertEqual(out[disc.addr_to_disc(where + i, region)], b)

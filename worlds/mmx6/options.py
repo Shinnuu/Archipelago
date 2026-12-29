@@ -18,9 +18,8 @@ class Goal(Choice):
     have to take.
 
     High Max is the SECOND Another Route boss, so reaching him means clearing
-    one route first - which is the Zero Nightmare, and beating that hands you
-    Zero whether or not `zero_unlock` put him in the pool. Worth knowing if you
-    wanted Zero to be a real unlock.
+    one route first - which is the Zero Nightmare. Beating that does not unlock
+    Zero when `zero_unlock` is on; he still has to arrive as an item.
 
     This goal is safe from the missable-boss problem the base game has. Once
     Gate's Lab opens, High Max is gone from that file for good - so a goal that
@@ -100,7 +99,9 @@ class PartsInPool(DefaultOnToggle):
 
     In the base game Parts are found lying in stages and carried by rescued
     Reploids. With this on they become Archipelago items instead, so they can
-    end up anywhere in the multiworld.
+    end up anywhere in the multiworld, and a rescued Reploid no longer hands
+    its Part over at the Mission Report. With it off, Parts work like the base
+    game.
 
     Needs `reploid_checks` on - 24 extra items do not fit in a 29-location
     seed. Generation will tell you if you ask for a combination that cannot
@@ -121,16 +122,15 @@ class ZeroUnlock(DefaultOnToggle):
     Several locations can be reached either with Zero or with the Blade Armor
     plus a dash Part, so he genuinely opens up the seed.
 
-    Be aware that the GAME can still unlock him without the item. The first
-    Another Route boss you fight is the Zero Nightmare, and beating it makes
-    Zero playable exactly as it does in vanilla. This option controls the
-    Archipelago item, not that fight, so if you want Zero to be a real unlock
-    you have to leave Another Routes alone until his item arrives.
+    The base game unlocks him by beating the Zero Nightmare, the first
+    Another Route boss. With this on, the disc is patched so that fight no
+    longer does (its cutscene still plays); Zero becomes selectable when his
+    item arrives. Discs patched before 0.5.0 still hand him out there.
 
-    Logic never assumes that shortcut, deliberately: the Zero Nightmare is
-    missable - once Gate's Lab opens it is gone for that file - so a seed that
-    counted on it could strand. Locations needing Zero stay out of logic until
-    you actually receive him.
+    Logic never assumes the vanilla shortcut, deliberately: the Zero
+    Nightmare is missable - once Gate's Lab opens it is gone for that file -
+    so a seed that counted on it could strand. Locations needing Zero stay
+    out of logic until you actually receive him.
 
     Turn this off to start with Zero already available.
     """

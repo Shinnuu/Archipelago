@@ -42,7 +42,7 @@ class Namespace:
         self.disabled_nightmare_effects = DisabledNightmareEffects(set(effects))
         self.nightmare_wall_always_open = wall_open
         for option in ("text_skip", "skip_intro_videos", "exit_stage_anytime",
-                       "protect_reploids"):
+                       "protect_reploids", "zero_unlock", "parts_in_pool"):
             setattr(self, option, type("O", (), {"value": 0})())
 
 

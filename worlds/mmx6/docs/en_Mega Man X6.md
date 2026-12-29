@@ -19,8 +19,8 @@ routing is yours to decide. (`stage_unlocks` changes that if you want it to.)
   stays shut until all eight Mavericks are down **and** High Max has been
   beaten in an Another Route, so the longest route through the game is the one
   you have to take. High Max is the *second* Another Route boss, so getting to
-  him means clearing one route first — that is the Zero Nightmare, and beating
-  it hands you Zero whether or not `zero_unlock` put him in the pool.
+  him means clearing one route first — that is the Zero Nightmare. Beating it
+  does not unlock Zero when `zero_unlock` is on; he still arrives as an item.
 
   This goal cannot be spoiled by the base game's missable-boss problem. Once
   Gate's Lab opens, High Max is gone from that file for good, so a goal that
@@ -42,8 +42,8 @@ and Shadow sets), 8 Heart Tanks, 2 Sub Tanks, the W Tank and the EX Tank.
 | Option | Effect |
 |---|---|
 | `reploid_checks` (**on by default**) | **+128 locations** and **+16 items** — every rescuable Reploid becomes a check, and the Life Ups and Energy Ups they carry join the pool |
-| `parts_in_pool` (**on by default**) | **+24 items** — the equippable Power-up Parts |
-| `zero_unlock` (**on by default**) | **+1 item** — Zero joins the pool instead of being available from the start. Note the game can still unlock him on its own: the first Another Route boss is the Zero Nightmare, and beating it makes him playable with no item involved. Logic never assumes that, because that fight is missable |
+| `parts_in_pool` (**on by default**) | **+24 items** — the equippable Power-up Parts. A rescued Reploid no longer hands its Part over itself. With this off, Parts work like the base game |
+| `zero_unlock` (**on by default**) | **+1 item** — Zero joins the pool instead of being available from the start. Beating the Zero Nightmare no longer unlocks him: its cutscene still plays, and he becomes playable when his item arrives |
 | `endgame_checks` (**on by default**) | **+3 locations** — the Gate opening, and clearing Secret Lab 1 and Secret Lab 2. Adds no items, so it can only make room. Clearing Secret Lab 3 is not a check: that is beating Sigma, which is the goal |
 | `secret_armors_in_pool` | **+2 items** — Ultimate Armor and Black Zero |
 | `stage_unlocks` | **+7 items** — only one investigation site is open at the start, and each of the others needs its own Access Codes |
@@ -266,6 +266,13 @@ when the patch is opened — the setup guide explains how.
   for more items than the seed can hold, `reploid_checks` is turned on to make
   room rather than refusing to generate. Since the roll can enable
   disc-changing options, patch your disc from the file the seed produced.
+- **The game gives you nothing itself.** A capsule, a tank, a Heart Tank or a
+  rescued Reploid sends its check and that is all; the armor piece, tank, gauge
+  step or Part it would have given is whatever item the seed put there, and it
+  arrives from the server. The pickup still animates and the capsule dialog
+  still plays. Everything you own came through the client, so what the client
+  says you have is what you have. The one exception is `parts_in_pool` off:
+  Parts are not items on that seed, so Reploids still hand them over.
 - **Some items wait until you visit the place they belong.** An armor part or a
   tank you receive is not applied to your save until you have checked that
   part's own location, because setting the bit early stops the capsule or tank

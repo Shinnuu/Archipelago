@@ -235,6 +235,11 @@ QOL_OPTIONS = {
     "skip_intro_videos": "skip_intro_videos",
     "exit_stage_anytime": "exit_stage_anytime",
     "protect_reploids": "protect_reploids",
+    # Not QoL, but the same shape: a toggle that turns one disc edit group
+    # on. Zero, or the Parts, being items means the game must not hand them out
+    # itself - and when they are NOT items, that the game still must.
+    "zero_unlock": "zero_unlock",
+    "parts_in_pool": "parts_in_pool",
 }
 
 

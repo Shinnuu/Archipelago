@@ -746,33 +746,53 @@ class TestHubStatusReport(unittest.IsolatedAsyncioTestCase):
             self.assertIn(stage, log)
         self.assertNotIn(names.STAGES[7], log)
 
+    async def test_the_launch_goal_says_when_to_launch(self) -> None:
+        # The disc closes the launch prompt without a word while it is locked,
+        # so this line is the only explanation the player gets.
+        def ctx(enigma: int, shuttle: int, goal: int) -> FakeContext:
+            made = self._ctx(enigma=enigma, shuttle=shuttle)
+            made.slot_data["goal"] = goal
+            return made
+        launch = mmx5_client.GOAL_LAUNCH
+        self.assertIn("do not launch yet",
+                      await self._hub(self._client(), ctx(4, 3, launch)))
+        self.assertIn("all 8 parts are in hand",
+                      await self._hub(self._client(), ctx(4, 4, launch)))
+        other = await self._hub(self._client(),
+                                ctx(4, 3, mmx5_client.GOAL_SIGMA))
+        self.assertNotIn("launch yet", other)
+
     async def test_the_tally_says_so_when_nothing_is_open_yet(self) -> None:
         log = await self._hub(self._client(), self._ctx(stage_unlocks=1))
         self.assertIn("stages unlocked (0/8): none yet", log)
 
 
 class TestLaunchGoal(unittest.IsolatedAsyncioTestCase):
-    """Vanilla launches the shuttle by itself once all eight Mavericks are
-    down. The client used to fire the launch goal on that success flag alone,
-    so a tester completed the goal holding 3 of 8 parts - contradicting the
-    world's own completion_condition, which requires all 8."""
+    """The launch goal needs a successful launch AND all 8 parts, whatever the
+    odds. The client has twice completed it on the success flag alone: first a
+    tester held 3 of 8 parts, then `launch_odds: vanilla` skipped the part
+    check entirely (it treated "a score was written" as "powered")."""
 
-    def _save(self):
-        save = bytearray(make_save(max_hp=0x20))
-        save[mmx5_client.OFF_LAUNCH_FLAGS] = 0x80    # a launch succeeded
-        return bytes(save)
+    ENIGMA_WON = 0x81
+    SHUTTLE_WON = 0x90
+    SHUTTLE_LOST = 0x10
 
-    async def _run(self, enigma: int, shuttle: int) -> FakeContext:
+    async def _run(self, enigma: int, shuttle: int, flags: int = SHUTTLE_WON,
+                   odds: int = 0, stamped: bool = True) -> FakeContext:
         client = MMX5Client()
         client.ap_patched = True
         client.stub_present = True
         client.tank_fix_present = True
         ctx = FakeContext()
-        ctx.slot_data = {"goal": mmx5_client.GOAL_LAUNCH, "boss_difficulty": 1}
+        ctx.slot_data = {"goal": mmx5_client.GOAL_LAUNCH, "boss_difficulty": 1,
+                         "launch_odds": odds}
         parts = ([names.ENIGMA_PART] * enigma) + ([names.SHUTTLE_PART] * shuttle)
         ctx.items_received = [SimpleNamespace(item=i) for i in range(len(parts))]
         ctx.item_names = SimpleNamespace(lookup_in_game=lambda code: parts[code])
-        return await run_watcher(self._save(), client=client, ctx=ctx)
+        save = bytearray(make_save(max_hp=0x20))
+        save[mmx5_client.OFF_LAUNCH_FLAGS] = flags
+        save[mmx5_client.OFF_STAMP] = client._seed_stamp(ctx) if stamped else 0
+        return await run_watcher(bytes(save), client=client, ctx=ctx)
 
     def _goal_sent(self, ctx) -> bool:
         return any(m.get("cmd") == "StatusUpdate" for m in ctx.sent_msgs)
@@ -791,6 +811,37 @@ class TestLaunchGoal(unittest.IsolatedAsyncioTestCase):
         ctx = await self._run(enigma=4, shuttle=3)
         self.assertFalse(self._goal_sent(ctx),
                          "7 of 8 parts should not complete the launch goal")
+
+    async def test_vanilla_odds_still_need_every_part(self) -> None:
+        V = mmx5_client.LAUNCH_ODDS_VANILLA
+        for enigma, shuttle in ((0, 0), (2, 1), (4, 3), (3, 4)):
+            for flags in (self.ENIGMA_WON, self.SHUTTLE_WON):
+                with self.subTest(enigma=enigma, shuttle=shuttle, flags=flags):
+                    ctx = await self._run(enigma, shuttle, flags, odds=V)
+                    self.assertFalse(self._goal_sent(ctx))
+        self.assertTrue(self._goal_sent(
+            await self._run(4, 4, self.ENIGMA_WON, odds=V)))
+
+    async def test_spent_launches_do_not_strand_the_seed(self) -> None:
+        # A disc patched before 0.7.5 launches by itself, so both attempts can
+        # be gone before the parts arrive. The parts then finish the seed.
+        self.assertTrue(self._goal_sent(
+            await self._run(4, 4, self.SHUTTLE_LOST)))
+        self.assertFalse(self._goal_sent(
+            await self._run(4, 3, self.SHUTTLE_LOST)),
+            "a spent launch completed the goal without every part")
+
+    async def test_a_failed_enigma_alone_is_not_spent(self) -> None:
+        # The shuttle is still there to launch.
+        self.assertFalse(self._goal_sent(await self._run(4, 4, 0x01)))
+
+    async def test_losing_the_vanilla_gamble_stays_lost(self) -> None:
+        self.assertFalse(self._goal_sent(await self._run(
+            4, 4, self.SHUTTLE_LOST, odds=mmx5_client.LAUNCH_ODDS_VANILLA)))
+
+    async def test_a_spent_launch_must_be_on_our_own_save(self) -> None:
+        self.assertFalse(self._goal_sent(await self._run(
+            4, 4, self.SHUTTLE_LOST, stamped=False)))
 
 
 class TestLauncherRegistration(unittest.TestCase):
@@ -918,7 +969,7 @@ class TestAllMavericksEndgameGate(unittest.IsolatedAsyncioTestCase):
         return [w[1][0] for w in ctx.writes if w[0] == addr]
 
     async def run_powered(self, ctx: FakeContext, weapons: int,
-                          score_mod: int) -> int:
+                          score_mod: int, flags: int = 0) -> int:
         """Effective launch-score modifier after one cycle: the last value the
         client pinned, or the starting value if it left the byte alone. The
         client only writes on a difference, so "no write" is a RESULT, not an
@@ -927,6 +978,7 @@ class TestAllMavericksEndgameGate(unittest.IsolatedAsyncioTestCase):
         client.ap_patched = True
         save = bytearray(make_save(max_hp=0x20, weapons=weapons))
         save[mmx5_client.OFF_SCORE_MOD] = score_mod
+        save[mmx5_client.OFF_LAUNCH_FLAGS] = flags
         await run_watcher(bytes(save), client=client, ctx=ctx)
         writes = self.score_mod_writes(ctx)
         return writes[-1] if writes else score_mod
@@ -941,37 +993,86 @@ class TestAllMavericksEndgameGate(unittest.IsolatedAsyncioTestCase):
                          "resolves the colony and opens the endgame early")
 
     async def test_the_full_set_still_powers_a_launch(self) -> None:
-        # Positive control: at 8 kills the shuttle era is live and a complete
-        # shuttle set must still work, or the goal becomes unreachable.
+        # Positive control: at 8 kills a complete set must still work.
         ctx = self.ctx_with_parts(mmx5_client.GOAL_ALL_MAVERICKS, names.SHUTTLE_PART)
-        powered = await self.run_powered(ctx, weapons=0xFF, score_mod=0)
-        self.assertEqual(powered, 1,
+        powered = await self.run_powered(
+            ctx, weapons=0xFF, score_mod=0,
+            flags=mmx5_client.LAUNCH_ENIGMA_FIRED)
+        self.assertEqual(powered, mmx5_client.LAUNCH_SCORE_READY,
                          "a full shuttle set did not power a launch at 8 kills")
+
+    async def test_the_next_launcher_is_the_games_flag_not_the_kill_count(self) -> None:
+        # The shuttle is offered as soon as the Enigma has been used, and the
+        # Enigma is still first at 8 kills if it has not been. Each must be
+        # judged on its OWN parts.
+        for part, flags, weapons, ready in (
+                (names.SHUTTLE_PART, 0x01, 0x03, True),
+                (names.ENIGMA_PART, 0x01, 0x03, False),
+                (names.ENIGMA_PART, 0x00, 0xFF, True),
+                (names.SHUTTLE_PART, 0x00, 0xFF, False)):
+            with self.subTest(part=part, flags=flags, weapons=weapons):
+                ctx = self.ctx_with_parts(mmx5_client.GOAL_SIGMA, part)
+                powered = await self.run_powered(ctx, weapons=weapons,
+                                                 score_mod=0, flags=flags)
+                self.assertEqual(
+                    powered, mmx5_client.LAUNCH_SCORE_READY if ready else 0)
 
     async def test_the_sigma_goal_still_powers_the_enigma_early(self) -> None:
         # The permissive goal keeps vanilla's story flavour untouched.
         ctx = self.ctx_with_parts(mmx5_client.GOAL_SIGMA, names.ENIGMA_PART)
         powered = await self.run_powered(ctx, weapons=0x03, score_mod=0)
-        self.assertEqual(powered, 1,
+        self.assertEqual(powered, mmx5_client.LAUNCH_SCORE_READY,
                          "the sigma goal stopped powering the Enigma early")
 
 
-class TestGoalEmitsNoDiscEdit(unittest.TestCase):
-    """all_mavericks used to raise the story-chapter shuttle threshold from 6
+class TestGoalDiscEdits(unittest.TestCase):
+    """Only the launch goal changes the disc.
+
+    all_mavericks used to raise the story-chapter shuttle threshold from 6
     kills to 8. That edit worked exactly as disassembled and STILL did not gate
     the endgame - the chapter ladder never controlled access, so a player at 6
     kills reached Zero Space on a disc carrying it. It only delayed the story
-    announcement and Dynamo. The gate is now ACT, client-side.
+    announcement and Dynamo. The gate is now ACT, client-side, and this
+    exists to stop the edit coming back."""
 
-    This test exists to stop it coming back: no goal may emit a disc edit."""
+    @staticmethod
+    def rows(**options) -> set:
+        return {(e["addr"], e["hex"], e["region"])
+                for e in seed_edits_for(**options)}
 
-    def test_no_goal_emits_a_disc_edit(self) -> None:
+    def test_the_endgame_goals_emit_no_disc_edit_of_their_own(self) -> None:
+        # Both NEED the launches: a failed shuttle opens the endgame.
+        from .. import Rom
         from ..options import Goal
-        for goal in (Goal.option_sigma, Goal.option_launch,
-                     Goal.option_all_mavericks):
-            self.assertEqual(seed_edits_for(goal=goal), [],
+        certain = {(a, p.hex(), r) for a, p, r in Rom.SHUTTLE_CERTAIN}
+        for goal in (Goal.option_sigma, Goal.option_all_mavericks):
+            self.assertEqual(self.rows(goal=goal), certain,
                              f"goal {goal} emitted a disc edit; the endgame "
                              f"gate belongs in the client (ACT), not the disc")
+
+    def test_the_launch_goal_locks_every_launch_under_either_odds(self) -> None:
+        from .. import Rom
+        from ..options import Goal, LaunchOdds
+        lock = {(a, p.hex(), r) for a, p, r in Rom.LAUNCH_LOCK}
+        self.assertEqual(len(lock), 4)
+        for odds in (LaunchOdds.option_deterministic, LaunchOdds.option_vanilla):
+            self.assertEqual(
+                self.rows(goal=Goal.option_launch, launch_odds=odds)
+                - self.rows(launch_odds=odds), lock)
+
+    def test_every_launch_edit_maps_to_its_own_sector(self) -> None:
+        # Three cutscene modules share one RAM base, so a wrong region name
+        # would patch a different cutscene and still look right by address.
+        from .. import Rom, disc
+        sectors = {region: disc.addr_to_disc(0x800FA000, region) // 2352
+                   for region in ("launch overlay", "enigma fallout overlay",
+                                  "shuttle overlay")}
+        self.assertEqual(sectors, {"launch overlay": 24319,
+                                   "enigma fallout overlay": 24322,
+                                   "shuttle overlay": 24325})
+        for addr, payload, region in Rom.SHUTTLE_CERTAIN + Rom.LAUNCH_LOCK:
+            for at in range(addr, addr + len(payload)):
+                disc.addr_to_disc(at, region)
 
     def test_the_hub_region_still_resolves_separately(self) -> None:
         # Kept even though nothing patches there now: the hub and results
@@ -1012,10 +1113,12 @@ class TestTextSkipSeedEdits(unittest.TestCase):
 
     def test_the_goal_adds_nothing_to_the_disc(self) -> None:
         # all_mavericks is entirely client-side now, so a seed with it plus
-        # text skip carries exactly the two text NOPs and nothing else.
+        # text skip carries exactly the two text NOPs and nothing else beyond
+        # the shuttle edits every deterministic seed has.
         from ..options import Goal
         from .. import Rom
         addrs = {e["addr"] for e in self.edits_for(1, Goal.option_all_mavericks)}
+        addrs -= {addr for addr, _payload, _region in Rom.SHUTTLE_CERTAIN}
         self.assertEqual(addrs, {Rom.TEXT_INSTANT_ADDR, Rom.TEXT_ADVANCE_ADDR})
 
     def test_the_patched_sites_hold_the_expected_vanilla_branches(self) -> None:
@@ -1035,7 +1138,8 @@ class TestLaunchOdds(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     async def score_for(goal: int, odds: int, weapons: int,
-                        enigma: int = 0, shuttle: int = 0) -> int:
+                        enigma: int = 0, shuttle: int = 0,
+                        flags: int = 0) -> int:
         ctx = FakeContext()
         ctx.slot_data = {"goal": goal, "boss_difficulty": 1, "launch_odds": odds}
         from ..items import item_table
@@ -1049,14 +1153,49 @@ class TestLaunchOdds(unittest.IsolatedAsyncioTestCase):
         client.ap_patched = True
         save = bytearray(make_save(max_hp=0x20, weapons=weapons))
         save[mmx5_client.OFF_SCORE_MOD] = 0xFF   # forces a pin every time
+        save[mmx5_client.OFF_LAUNCH_FLAGS] = flags
         await run_watcher(bytes(save), client=client, ctx=ctx)
         addr = mmx5_client.SAVE_BASE + mmx5_client.OFF_SCORE_MOD
         writes = [w[1][0] for w in ctx.writes if w[0] == addr]
         return writes[-1] if writes else 0xFF
 
     async def test_deterministic_is_still_a_flat_flag(self) -> None:
-        score = await self.score_for(mmx5_client.GOAL_SIGMA, 0, 0x03, enigma=4)
-        self.assertEqual(score, 1, "deterministic odds should pin a flat 1")
+        for held, expected in ((4, mmx5_client.LAUNCH_SCORE_READY), (3, 0), (0, 0)):
+            score = await self.score_for(mmx5_client.GOAL_SIGMA, 0, 0x03, enigma=held)
+            self.assertEqual(score, expected)
+
+    async def test_the_launch_goal_gives_no_score_before_all_eight(self) -> None:
+        # On a current disc this 0 is also what keeps the prompt locked, so it
+        # has to hold for both odds and both launchers.
+        goal = mmx5_client.GOAL_LAUNCH
+        for odds in (0, mmx5_client.LAUNCH_ODDS_VANILLA):
+            for flags in (0x00, 0x01):
+                for enigma, shuttle in ((0, 0), (4, 0), (0, 4), (4, 3), (3, 4)):
+                    with self.subTest(odds=odds, flags=flags, enigma=enigma,
+                                      shuttle=shuttle):
+                        self.assertEqual(await self.score_for(
+                            goal, odds, 0xFF, enigma, shuttle, flags), 0)
+                self.assertGreater(await self.score_for(
+                    goal, odds, 0xFF, 4, 4, flags), 0)
+
+    async def test_the_shuttles_own_accumulators_are_pinned(self) -> None:
+        # The bug behind the 2026-12 report: the shuttle sums 0x1CC6..C9, the
+        # client held only the Enigma's 0x1CC2..C5, and seven kills were worth
+        # a 75% launch with no parts.
+        ctx = FakeContext()
+        ctx.slot_data = {"goal": mmx5_client.GOAL_SIGMA, "boss_difficulty": 1}
+        client = MMX5Client()
+        client.ap_patched = True
+        save = bytearray(make_save(max_hp=0x20))
+        shuttle = 0x0D1CC6 - mmx5_client.SAVE_BASE
+        save[shuttle:shuttle + 4] = bytes((2, 3, 2, 4))
+        await run_watcher(bytes(save), client=client, ctx=ctx)
+        ram = bytearray(save)
+        for addr, data, _domain in ctx.writes:
+            at = addr - mmx5_client.SAVE_BASE
+            if 0 <= at < len(ram):
+                ram[at:at + len(data)] = bytes(data)
+        self.assertEqual(bytes(ram[shuttle:shuttle + 4]), bytes(4))
 
     async def test_enigma_bands(self) -> None:
         # No parts -> 6.25%; any parts -> 12.5% (extra Enigma parts add
@@ -1069,13 +1208,13 @@ class TestLaunchOdds(unittest.IsolatedAsyncioTestCase):
 
     async def test_shuttle_bands(self) -> None:
         V = mmx5_client.LAUNCH_ODDS_VANILLA
-        SIX = 0x3F   # 6 kills -> shuttle era
-        self.assertEqual(await self.score_for(mmx5_client.GOAL_SIGMA, V, SIX),
-                         mmx5_client.LAUNCH_SCORE_12)
-        self.assertEqual(await self.score_for(mmx5_client.GOAL_SIGMA, V, SIX, shuttle=2),
-                         mmx5_client.LAUNCH_SCORE_37)
-        self.assertEqual(await self.score_for(mmx5_client.GOAL_SIGMA, V, SIX, shuttle=3),
-                         mmx5_client.LAUNCH_SCORE_75)
+        USED = mmx5_client.LAUNCH_ENIGMA_FIRED   # the shuttle is next
+        for held, expected in ((0, mmx5_client.LAUNCH_SCORE_12),
+                               (2, mmx5_client.LAUNCH_SCORE_37),
+                               (3, mmx5_client.LAUNCH_SCORE_75)):
+            self.assertEqual(await self.score_for(
+                mmx5_client.GOAL_SIGMA, V, 0x3F, shuttle=held, flags=USED),
+                expected)
 
     async def test_all_mavericks_gate_beats_vanilla_odds(self) -> None:
         # A successful launch before 8 kills would open the endgame ahead of
@@ -1096,10 +1235,20 @@ class TestLaunchOdds(unittest.IsolatedAsyncioTestCase):
                          Rom.LAUNCH_ROLL_VANILLA)
         self.assertEqual(edits[Rom.LAUNCH_ROLL_ADDR]["region"], "launch overlay")
 
-    def test_deterministic_leaves_the_roll_neutralised(self) -> None:
-        from .. import Rom
-        addrs = {e["addr"] for e in seed_edits_for()}
-        self.assertNotIn(Rom.LAUNCH_ROLL_ADDR, addrs)
+        self.assertFalse({a for a, _p, _r in Rom.SHUTTLE_CERTAIN} & set(edits),
+                         "vanilla odds took the shuttle's own roll away")
+
+    def test_deterministic_neutralises_all_three_rolls(self) -> None:
+        # The Enigma's comes from BASE_EDITS, so a seed edit must not undo it.
+        from .. import Rom, disc
+        base = {(a, r): p for a, p, r in disc.BASE_EDITS}
+        self.assertEqual(base[Rom.LAUNCH_ROLL_ADDR, Rom.LAUNCH_ROLL_REGION],
+                         Rom.LAUNCH_ROLL_ZERO)
+        edits = {(e["addr"], e["region"]): bytes.fromhex(e["hex"])
+                 for e in seed_edits_for()}
+        self.assertNotIn((Rom.LAUNCH_ROLL_ADDR, Rom.LAUNCH_ROLL_REGION), edits)
+        self.assertEqual(edits[0x800EE9EC, "hub overlay"], Rom.LAUNCH_ROLL_ZERO)
+        self.assertEqual(edits[0x800FA07C, "shuttle overlay"], Rom.LAUNCH_ROLL_ZERO)
 
 
 class TestEndgameWithholding(unittest.IsolatedAsyncioTestCase):

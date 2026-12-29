@@ -37,7 +37,7 @@ Known interim policies (deliberate, revisit before release):
   * Victory detection: sigma goal fires on the ending mode bytes
     (0x800D1C00 walks 0x10 -> 0x11/credits after the final blow — allow the
     ~78 s cutscene gap); launch goal fires on the launch-success flag
-    (0x1CCB bit 7) once all 8 parts are in hand. Both observed live.
+    (0x1CCB bit 7) once all 8 parts are in hand, whatever the launch odds.
 """
 import hashlib
 import logging
@@ -308,14 +308,28 @@ OFF_SETFLAGS = 0x0D1C4A - SAVE_BASE
 OFF_ULTIMATE = 0x0D1C4B - SAVE_BASE
 ULTIMATE_ON = 1
 BLACK_ZERO_BIT = 0x10           # into 0x1C4A (OFF_SETFLAGS)
-# Launch machinery (overlay-findings 11). Score = 2*sum(0x1CC2..C5) + 0x1CCA;
-# on the patched disc the roll is `li v1,0`, so success <=> score > 0. The
-# client PINS these every cycle from AP part-item state - vanilla accrual
-# must never decide a launch. 0x1CCB bit7 = launch-success flag (victory
-# marker for the launch goal). 0x1CAC u32 = collision countdown in frames.
-OFF_SCORE_ACC = 0x0D1CC2 - SAVE_BASE   # 4 accumulator bytes
+# Launch machinery (overlay-findings 11 and 11.1). The two launchers have
+# separate resolvers and separate accumulators, and share one modifier:
+#   Enigma  score = 2*sum(0x1CC2..C5) + 0x1CCA
+#   shuttle score = 4*sum(0x1CC6..C9) + 0x1CCA
+# The game raises the accumulators as Mavericks die. The client PINS all eight
+# to 0 every cycle and decides the launch with the modifier alone - vanilla
+# accrual must never decide a launch. Only the first four were pinned through
+# 0.7.4, so the shuttle could succeed with no parts at all.
+# 0x1CAC u32 = collision countdown in frames.
+OFF_SCORE_ACC = 0x0D1CC2 - SAVE_BASE   # 4 Enigma + 4 shuttle accumulator bytes
+SCORE_ACC_LEN = 8
 OFF_SCORE_MOD = 0x0D1CCA - SAVE_BASE   # additive modifier byte
 OFF_LAUNCH_FLAGS = 0x0D1CCB - SAVE_BASE
+LAUNCH_ENIGMA_FIRED = 0x01      # the next launch is the shuttle
+LAUNCH_SHUTTLE_FIRED = 0x10     # nothing left to launch
+LAUNCH_SUCCESS = 0x80           # victory marker for the launch goal
+# The modifier for a launch that should succeed. A current disc has both rolls
+# neutralised, so any positive score is certain. A disc patched before 0.7.5
+# still rolls for the shuttle, and this is the top band there (93.75%). The
+# launch screen prints the score as its two-digit percentage, so it reads 99
+# when a launch is ready and 00 when it is not.
+LAUNCH_SCORE_READY = 99
 OFF_COUNTDOWN = 0x0D1CAC - SAVE_BASE
 # Countdown pin, in HOURS, per the boss_difficulty option. The hours remaining
 # set the BOSS LEVEL BASE (mmx5-ram-notes.md "Boss Level formula"):
@@ -1440,6 +1454,18 @@ class MMX5Client(BizHawkClient):
             "MMX5: at stage select - Enigma Parts %d/%d, Shuttle Parts %d/%d",
             held.count(names.ENIGMA_PART), item_table[names.ENIGMA_PART].count,
             held.count(names.SHUTTLE_PART), item_table[names.SHUTTLE_PART].count)
+
+        # The launch prompt closes without explanation while it is locked, so
+        # this is where the player finds out why.
+        if (ctx.slot_data or {}).get("goal", GOAL_SIGMA) == GOAL_LAUNCH \
+                and not self.victory_sent:
+            if all(held.count(part) >= item_table[part].count
+                   for part in (names.ENIGMA_PART, names.SHUTTLE_PART)):
+                logger.info("MMX5: all 8 parts are in hand - launch from the "
+                            "Enigma/Shuttle screen to finish")
+            else:
+                logger.info("MMX5: do not launch yet - the launch goal needs "
+                            "all 8 parts in hand first")
 
         # Only when the option is on: with stage_unlocks off every stage is
         # open from the start and a tally would be noise. The set is the same
@@ -2835,60 +2861,51 @@ class MMX5Client(BizHawkClient):
                     await bizhawk.guarded_write(ctx.bizhawk_ctx, ack_writes, ack_guards)
 
             # ---- Launch control (patched discs only): pin the score bytes
-            # so launches succeed exactly when AP part state allows (the
-            # disc patch turns the roll into `li v1,0`, so success <=>
-            # score > 0), freeze the countdown (design answer 5), and
-            # detect launch-goal victory (0x1CCB bit7). Pinning runs every
-            # cycle - vanilla accrual must never decide a launch. ----
+            # so launches succeed exactly when AP part state allows, freeze
+            # the countdown (design answer 5), and detect launch-goal victory
+            # (0x1CCB bit7). Pinning runs every cycle. ----
             if self.ap_patched and save_sane:
                 lookup = ctx.item_names.lookup_in_game
                 enigma = sum(1 for i in ctx.items_received if lookup(i.item) == names.ENIGMA_PART)
                 shuttle = sum(1 for i in ctx.items_received if lookup(i.item) == names.SHUTTLE_PART)
                 goal = (ctx.slot_data or {}).get("goal", 0)
+                vanilla_odds = ((ctx.slot_data or {}).get("launch_odds", 0)
+                                == LAUNCH_ODDS_VANILLA)
                 kills_now = bin(save[OFF_WEAPONS]).count("1")
-                if (ctx.slot_data or {}).get("launch_odds", 0) == LAUNCH_ODDS_VANILLA:
-                    # Vanilla odds: hand the game a SCORE in the band that
-                    # matches the parts held and let its own roll decide.
-                    # (Roll ladder in Rom.py; the disc keeps its vanilla andi
-                    # under this option, so 0x800FA0D4 is not neutralised.)
-                    # The all_mavericks gate still wins: a successful launch
-                    # before 8 kills would open the endgame ahead of the goal.
-                    if goal == GOAL_ALL_MAVERICKS and kills_now < 8:
-                        want_mod = 0
-                    elif kills_now >= 6:
+                have_all = enigma >= 4 and shuttle >= 4
+                # Which launcher fires next is the game's own flag, not a kill
+                # count: the shuttle is offered as soon as the Enigma has been
+                # used, however many Mavericks are down.
+                launch_flags = save[OFF_LAUNCH_FLAGS]
+                shuttle_next = bool(launch_flags & LAUNCH_ENIGMA_FIRED)
+                if goal == GOAL_ALL_MAVERICKS and kills_now < 8:
+                    # A successful launch resolves the colony on its own, and
+                    # the Enigma is offered from 2 kills, so it would open the
+                    # endgame ahead of the goal.
+                    want_mod = 0
+                elif goal == GOAL_LAUNCH and not have_all:
+                    # Nothing launches until every part is in hand, whatever
+                    # the odds. On a current disc this 0 also locks the launch
+                    # prompt (Rom.LAUNCH_LOCK).
+                    want_mod = 0
+                elif vanilla_odds:
+                    # Hand the game a SCORE in the band matching the parts held
+                    # and let its own roll decide. (Roll ladder in Rom.py; the
+                    # disc keeps its vanilla rolls under this option.)
+                    if shuttle_next:
                         want_mod = (LAUNCH_SCORE_75 if shuttle >= 3
                                     else LAUNCH_SCORE_37 if shuttle >= 1
                                     else LAUNCH_SCORE_12)
                     else:
                         want_mod = (LAUNCH_SCORE_12 if enigma >= 1
                                     else LAUNCH_SCORE_6)
-                    powered = want_mod > 0
-                elif goal == GOAL_LAUNCH:
-                    # Launch goal: nothing fires until every part is in hand.
-                    powered = enigma >= 4 and shuttle >= 4
                 else:
-                    # Story flavor: power whichever launcher the chapter
-                    # offers (shuttle era begins at 6 recorded kills).
-                    kills = bin(save[OFF_WEAPONS]).count("1")
-                    if goal == GOAL_ALL_MAVERICKS and kills < 8:
-                        # A SUCCESSFUL Enigma resolves the colony on its own,
-                        # and the Enigma is offered from 2 kills - so lucky
-                        # early parts could open the endgame six Mavericks
-                        # short, without the shuttle ever being involved. The
-                        # disc gate moves the shuttle era to 8; this closes the
-                        # other door. Both are needed: neither covers the
-                        # other's path.
-                        powered = False
-                    else:
-                        powered = (shuttle >= 4) if kills >= 6 else (enigma >= 4)
+                    held = shuttle if shuttle_next else enigma
+                    want_mod = LAUNCH_SCORE_READY if held >= 4 else 0
                 pin = []
-                if save[OFF_SCORE_ACC:OFF_SCORE_ACC + 4] != b"\x00\x00\x00\x00":
-                    pin.append((SAVE_BASE + OFF_SCORE_ACC, [0, 0, 0, 0], "MainRAM"))
-                # Deterministic odds reduce to a flat 0/1, because the disc's
-                # roll is neutralised and any score > 0 succeeds. Vanilla odds
-                # already chose a banded score above - do not flatten it.
-                if (ctx.slot_data or {}).get("launch_odds", 0) != LAUNCH_ODDS_VANILLA:
-                    want_mod = 1 if powered else 0
+                if any(save[OFF_SCORE_ACC:OFF_SCORE_ACC + SCORE_ACC_LEN]):
+                    pin.append((SAVE_BASE + OFF_SCORE_ACC,
+                                [0] * SCORE_ACC_LEN, "MainRAM"))
                 if save[OFF_SCORE_MOD] != want_mod:
                     pin.append((SAVE_BASE + OFF_SCORE_MOD, [want_mod], "MainRAM"))
                 countdown = int.from_bytes(save[OFF_COUNTDOWN:OFF_COUNTDOWN + 4], "little")
@@ -2898,25 +2915,37 @@ class MMX5Client(BizHawkClient):
                                 list(frozen.to_bytes(4, "little")), "MainRAM"))
                 if pin:
                     await bizhawk.write(ctx.bizhawk_ctx, pin)
-                # Goal requires BOTH a successful launch and the parts that
-                # were supposed to power it. The flag alone is not enough:
-                # vanilla launches the shuttle by itself once all eight
-                # Mavericks are down, which completed the launch goal for a
-                # tester holding only 3 of 8 parts. The world's own
-                # completion_condition already demands all 8, so firing on the
-                # flag alone had the client disagreeing with its own logic.
-                if goal == GOAL_LAUNCH and not self.victory_sent \
-                        and save[OFF_LAUNCH_FLAGS] & 0x80 and powered:
-                    self.victory_sent = True
-                    await ctx.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL}])
-                    logger.info("MMX5: launch succeeded with all 8 parts - GOAL complete!")
-                elif goal == GOAL_LAUNCH and not self.victory_sent \
-                        and save[OFF_LAUNCH_FLAGS] & 0x80 and not self.unpowered_launch_warned:
-                    self.unpowered_launch_warned = True
-                    logger.info(
-                        f"MMX5: a launch succeeded, but this is the story's own launch - "
-                        f"you have {enigma}/4 Enigma and {shuttle}/4 Shuttle parts. "
-                        f"The goal needs all 8, so keep collecting.")
+                # The goal needs a successful launch AND all 8 parts, which is
+                # what the world's completion_condition says. Neither is enough
+                # alone: a disc patched before 0.7.5 launches by itself.
+                if goal == GOAL_LAUNCH and not self.victory_sent:
+                    succeeded = bool(launch_flags & LAUNCH_SUCCESS)
+                    # Such a disc can also use up both launches before the
+                    # parts arrive, and the game never offers a third. The
+                    # parts then finish the seed by themselves, or nothing
+                    # could. Not under vanilla odds, where losing both is the
+                    # gamble that was chosen. The stamp must be ours: a spent
+                    # launch left in RAM by another save proves nothing.
+                    spent = (not succeeded and not vanilla_odds
+                             and bool(launch_flags & LAUNCH_SHUTTLE_FIRED)
+                             and save[OFF_STAMP] == self._seed_stamp(ctx))
+                    if have_all and (succeeded or spent):
+                        self.victory_sent = True
+                        await ctx.send_msgs([{"cmd": "StatusUpdate",
+                                              "status": ClientStatus.CLIENT_GOAL}])
+                        logger.info(
+                            "MMX5: launch succeeded with all 8 parts - GOAL complete!"
+                            if succeeded else
+                            "MMX5: both launches were used before the parts "
+                            "arrived, and the game offers no third - all 8 "
+                            "parts are in hand, GOAL complete!")
+                    elif succeeded and not self.unpowered_launch_warned:
+                        self.unpowered_launch_warned = True
+                        logger.info(
+                            f"MMX5: a launch succeeded early - you have "
+                            f"{enigma}/4 Enigma and {shuttle}/4 Shuttle parts. "
+                            f"The goal needs all 8 and completes when the last "
+                            f"one arrives.")
 
             if new_checks:
                 await ctx.send_msgs([{"cmd": "LocationChecks", "locations": new_checks}])

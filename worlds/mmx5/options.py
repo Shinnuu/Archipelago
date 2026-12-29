@@ -80,9 +80,10 @@ class Goal(Choice):
     Mavericks down - so under this goal a run can legitimately finish without
     fighting all eight.
 
-    launch: collect all 8 Enigma/Shuttle Parts and complete a successful
-    launch (the client only powers a launch once every part is in hand -
-    partial part sets always fail the launch, vanilla-style).
+    launch: collect all 8 Enigma/Shuttle Parts, then launch. Neither launcher
+    can fire until every part is in hand: the game no longer launches by itself,
+    and choosing "yes" early just closes the prompt. Zero Space stays shut until
+    you launch. This changes the disc, so patch from this seed's own file.
     """
     display_name = "Goal"
     option_sigma = 0
@@ -137,8 +138,9 @@ class BossDifficulty(Choice):
 class LaunchOdds(Choice):
     """Whether a launch is a sure thing or a gamble.
 
-    deterministic: the launch succeeds exactly when you hold all 8 Enigma and
-    Shuttle Parts, and fails otherwise. No dice. The default.
+    deterministic: a launch succeeds exactly when you hold all 4 of that
+    launcher's parts, and fails otherwise. No dice. The default. Under the
+    `launch` goal you need all 8 before either will fire.
 
     vanilla: restores the original game's gamble - more parts means better
     odds, but never certainty. Mega Man X5 rolls against a score derived from
@@ -150,10 +152,10 @@ class LaunchOdds(Choice):
 
     WARNING - under the `launch` goal this can make a seed unwinnable. That
     goal needs a SUCCESSFUL launch, you only get two attempts (the Enigma,
-    then the Shuttle), and even a full set of parts tops out at 75%. Fail both
-    and the colony falls with no third chance. This combination is allowed on
-    purpose, but it is a real gamble with your whole run, not a difficulty
-    slider.
+    then the Shuttle), and even with all 8 parts, which you need before either
+    will fire, they are 12.5% and 75%. Fail both and the colony falls with no
+    third chance. This combination is allowed on purpose, but it is a real
+    gamble with your whole run, not a difficulty slider.
 
     Under the `all_mavericks` goal no launch can succeed before all 8 Mavericks
     are down, whatever this is set to - otherwise an early success would open

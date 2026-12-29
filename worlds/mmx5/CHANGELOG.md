@@ -1,5 +1,40 @@
 # Mega Man X5 apworld changelog
 
+## 0.7.5 — 2026-12-29
+
+**Fixed: the shuttle could succeed without its parts.** The Enigma and the
+Shuttle each decide their own launch, and only the Enigma's was under the
+randomizer's control. The Shuttle still rolled the original game's dice on the
+Mavericks you had beaten: up to 75% with no parts at all, and never certain
+even with all of them. Both now depend only on your parts.
+
+**Fixed: `launch_odds: vanilla` completed the `launch` goal without the
+parts.** Any successful launch finished the seed. It now needs all 8 parts
+whatever the odds, as the goal always said.
+
+**Changed: under the `launch` goal nothing launches until you have all 8
+parts.** The original game fires the Enigma and the Shuttle by itself once
+certain Mavericks are down, and there is no third attempt, so a seed could lose
+both before the parts arrived. The automatic launches are gone under this goal,
+and choosing "yes" early just closes the prompt. When the last part arrives,
+launch from the Enigma/Shuttle screen. Zero Space stays shut until then, and
+logic knows it. The other goals still launch the way the original does.
+
+**New: the launch screen tells you if you are ready.** It shows 99 when the
+launch will succeed and 00 when it will not. Under the `launch` goal the client
+also says so each time you return to stage select.
+
+**Do I need to do anything?**
+
+- **A seed you have already started:** update the apworld and keep your disc.
+  A launch without the parts now always fails. The game can still launch by
+  itself on that disc, so if both launches are used up early, the `launch` goal
+  completes when the last part arrives instead of being lost. With all its
+  parts the Shuttle has at least a 93.75% chance there rather than a certain
+  one.
+- **A new seed:** patch your disc from that seed's own `.apmmx5`. Every seed on
+  the default `launch_odds` now changes the disc.
+
 ## 0.7.4 — 2026-09-19
 
 **No re-patch.** Client-side only.

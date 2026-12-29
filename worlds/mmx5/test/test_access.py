@@ -46,6 +46,31 @@ class TestLaunchGoal(MMX5TestBase):
         self.collect_by_name(names.ENIGMA_PART)
         self.assertBeatable(True)
 
+    def test_the_endgame_needs_every_part(self) -> None:
+        # Nothing opens Zero Space but a launch, and the disc refuses one until
+        # all 8 parts are in hand. If logic did not say so, fill could put
+        # another player's progression behind a door it thinks is open.
+        endgame = [loc.name for loc in self.multiworld.get_region(
+            "Sigma Stages", self.player).locations]
+        self.assertTrue(endgame)
+        for part in (names.ENIGMA_PART, names.SHUTTLE_PART):
+            with self.subTest(part=part):
+                state = self.multiworld.get_all_state()
+                self.assertTrue(all(state.can_reach_location(n, self.player)
+                                    for n in endgame))
+                state.remove(self.get_item_by_name(part))
+                self.assertFalse(any(state.can_reach_location(n, self.player)
+                                     for n in endgame),
+                                 f"the endgame opened one {part} short")
+
+
+class TestOtherGoalsDoNotNeedParts(MMX5TestBase):
+    options = {"goal": "all_mavericks"}
+
+    def test_the_endgame_ignores_launcher_parts(self) -> None:
+        self.collect_all_but([names.ENIGMA_PART, names.SHUTTLE_PART])
+        self.assertTrue(self.can_reach_location(names.VICTORY))
+
 
 class TestGoalSlotData(MMX5TestBase):
     """slot_data is the only channel the goal takes to the client, and the

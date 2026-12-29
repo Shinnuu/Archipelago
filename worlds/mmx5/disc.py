@@ -32,9 +32,14 @@ REGIONS: list[tuple[str, int, int, int, int]] = [
     # -> sector 24048 user offset 0x05A4), then confirmed by comparing all
     # 0x140 bytes of that function against ramdump_hub_f22905.bin: exact match.
     ("hub overlay", 0x800EE970, 0x800F9000, 24048, 0),
-    # Launch cutscene module: resolution fn's only on-disc copy; mapping
-    # disc-scan verified (RAM 0x800FA000 = sector 24319 user offset 0).
+    # Enigma firing cutscene: the ENIGMA's launch resolver (the shuttle has its
+    # own, in the hub overlay and the shuttle overlay below); mapping disc-scan
+    # verified (RAM 0x800FA000 = sector 24319 user offset 0).
     ("launch overlay", 0x800FA000, 0x800FB000, 24319, 0),
+    # Failed-Enigma cutscene, then the shuttle cutscene. Both load at the
+    # launch overlay's RAM base from their own sectors, 3 apart.
+    ("enigma fallout overlay", 0x800FA000, 0x800FB000, 24322, 0),
+    ("shuttle overlay", 0x800FA000, 0x800FB000, 24325, 0),
     # Duff McWhalen's STAGE overlay - ROCK_X5.BIN chunk 4, container sector 94,
     # so absolute disc sector 23693 + 94. Loads at 0x800EE970 like every stage
     # module, i.e. the SAME base as the results and hub overlays above: three
@@ -357,10 +362,13 @@ BASE_EDITS: list[tuple[int, bytes, str]] = [
     (0x80053838, (0x30420000).to_bytes(4, "little"), "SLUS exe"),  # W-Tank
     (0x80053848, (0x30420000).to_bytes(4, "little"), "SLUS exe"),  # EX-Tank
 ] + [
-    # Launch determinism (research overlay-findings 11): the resolution
-    # roll `andi v1,v0,0xF` -> `li v1,0`; success <=> score > 0, and the
+    # Launch determinism, ENIGMA ONLY (research overlay-findings 11): the
+    # resolution roll `andi v1,v0,0xF` -> `li v1,0`; success <=> score > 0,
+    # and the
     # client owns the score bytes (pinned each cycle from AP part items).
     # Never ship this word without the client's score pinning.
+    # The shuttle's two rolls are per-seed edits (Rom.SHUTTLE_CERTAIN), so this
+    # list still reproduces the v12 disc that was validated in play.
     (0x800FA0D4, (0x24030000).to_bytes(4, "little"), "launch overlay"),
 ]
 

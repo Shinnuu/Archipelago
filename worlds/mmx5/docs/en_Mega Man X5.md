@@ -26,9 +26,11 @@ Three options:
 - **sigma** — defeat Sigma, however you got there. Victory is detected from the
   ending itself, so the credits rolling completes your goal, whether or not you
   fought every Maverick.
-- **launch** — collect all 8 Enigma/Shuttle Parts and complete a successful
-  launch. By default the launch succeeds exactly when every part is in hand and
-  partial sets always fail; see `launch_odds` if you would rather gamble.
+- **launch** — collect all 8 Enigma/Shuttle Parts, then launch. Neither
+  launcher can fire until you have every part: the game's automatic launches
+  are gone, and choosing "yes" early just closes the prompt. Zero Space stays
+  shut until you launch. With every part in hand the launch is certain, unless
+  you chose to gamble with `launch_odds`.
 
 ## What items and locations get shuffled?
 
@@ -80,7 +82,8 @@ X wears as the stage loads. **Black Zero** applies on the spot.
 
 ## Which options change the disc?
 
-Nine: **`text_skip`**, **`launch_odds`**, **`pickupsanity`**,
+Ten: **`goal`** (only `launch` does), **`text_skip`**, **`launch_odds`**,
+**`pickupsanity`**,
 **`exit_stage_anytime`**, **`water_stage_speed`**, **`weapon_damage`**,
 **`boss_damage`**, **`stage_music`** and — only when you set it **below 32** —
 **`starting_hp`**. If
@@ -88,7 +91,7 @@ you change any of those, re-patch your disc — the `.apmmx5` you generate
 carries the difference. Note `exit_stage_anytime` is **on by default**, so a
 disc patched before it existed needs re-patching even if you changed nothing.
 
-Everything else, including all three goals, `boss_difficulty`,
+Everything else, including the other two goals, `boss_difficulty`,
 `boss_hp_randomization`, `secret_armors_in_pool`, `stage_unlocks`,
 `rematch_checks`, `reploid_checks`, `dna_parts_in_pool` and
 `heart_tank_value`, is done entirely
@@ -120,14 +123,16 @@ override it when the patch is opened — the setup guide explains how.
   and weapons; this only sets the starting point, and no setting can make a
   seed unbeatable.
 - **`launch_odds` decides whether a launch is a sure thing.** By default it
-  succeeds exactly when you hold all 8 Enigma and Shuttle Parts and fails
-  otherwise. Set it to **vanilla** and the original game's gamble comes back:
+  succeeds exactly when you hold all 4 of that launcher's parts and fails
+  otherwise. The launch screen shows 99 when it is ready and 00 when it is
+  not. Set it to **vanilla** and the original game's gamble comes back:
   the Enigma is 6.25% with no parts and 12.5% with any (extra Enigma parts do
   nothing in the original either), and the Shuttle is 12.5% / 37.5% / 75% for
   0, 1–2, and 3–4 parts.
   **Under the `launch` goal, vanilla odds can make a seed unwinnable** — that
-  goal needs a successful launch, you get two attempts, and a full part set is
-  still only 75%. Fail both and the colony falls with no third chance. The
+  goal needs a successful launch, you get two attempts, and even with all 8
+  parts they are 12.5% and 75%. Fail both and the colony falls with no third
+  chance. The
   combination is allowed on purpose and warns at generation. Under
   `all_mavericks`, no launch can succeed before all 8 Mavericks are down
   whatever this is set to, or an early success would open the endgame ahead of
@@ -294,10 +299,11 @@ override it when the patch is opened — the setup guide explains how.
   Only the parts you actually received count toward the **launch** goal. From
   0.7.3 the client prints your real count in its log **every time you return
   to stage select** (`Enigma Parts 2/4, Shuttle Parts 1/4`), so you never have
-  to scroll back through the run to find it. Under the launch goal
-  the story's own shuttle launch — which happens automatically once all eight
-  Mavericks are down — does **not** finish your run; you still need all 8
-  parts.
+  to scroll back through the run to find it. Under the launch goal it also
+  tells you whether you can launch yet. Under the other goals the game still
+  launches by itself: the Enigma once Grizzly Slash, Squid Adler, Izzy Glow and
+  Duff McWhalen are down, and the Shuttle once Axle the Red, Dark Dizzy,
+  Mattrex and The Skiver are down and the Enigma has been used.
 - **`death_link`** shares your deaths with everyone else in the multiworld who
   has it switched on: when one of you dies, you all do. Every way of dying
   counts — running out of health, spikes, being crushed, the Zero Virus, and

@@ -212,6 +212,62 @@ LAUNCH_ROLL_ADDR = 0x800FA0D4
 LAUNCH_ROLL_VANILLA = bytes.fromhex("0f004330")   # andi $v1, $v0, 0xf
 LAUNCH_ROLL_REGION = "launch overlay"
 
+# The SHUTTLE does not use the resolver above. It has its own, in two copies
+# with identical logic: the hub's runs when the player launches from the menu,
+# the shuttle cutscene's when the game launches by itself. Its score is
+#   4 * sum(0x800D1CC6..C9) + 0x800D1CCA
+# against the same band ladder, and it opens the endgame (ACT 5) whether or not
+# it succeeds. Through 0.7.4 neither copy was patched and the client did not
+# hold 0x1CC6..C9, so the shuttle ran on vanilla odds whatever the player held:
+# 75% after seven kills with no parts, and never certain with all of them.
+#
+# Two edits per copy: the roll becomes 0, as for the Enigma, and the branch
+# that zeroes the score when 0x800D1CA9 == 0x0D is removed. Emitted under
+# deterministic odds only; vanilla odds want the shuttle exactly as it shipped.
+LAUNCH_ROLL_ZERO = bytes.fromhex("00000324")      # li $v1, 0
+SHUTTLE_CERTAIN: tuple[tuple[int, bytes, str], ...] = (
+    (0x800EE9EC, LAUNCH_ROLL_ZERO, "hub overlay"),
+    (0x800EE9D0, bytes(4), "hub overlay"),        # was move $s0, $zero
+    (0x800FA07C, LAUNCH_ROLL_ZERO, "shuttle overlay"),
+    (0x800FA060, bytes(4), "shuttle overlay"),    # was move $s0, $zero
+)
+
+# ---- Launch goal: no launch before every part is in hand --------------------
+# There are two launches per game and no third, so under this goal one that
+# fires early can cost the seed. The game starts them in three places besides
+# the menu, all keyed on kills rather than parts:
+#   results 0x800EFDF8  ori $t2,$t2,2  all four Enigma holders down
+#   results 0x800EFE40  ori $t2,$t2,8  all four shuttle holders down, Enigma used
+#   fallout 0x800FA0CC  bne -> beq     a failed Enigma going straight to the
+#                                      shuttle; it returns to the hub instead
+# With those gone the player launches from the menu when they choose to.
+#
+# The fourth edit is that menu's own yes/no prompt. "Yes" was
+# `0x800D1C31 == 0`; it now also needs the score modifier 0x800D1CCA to be
+# positive, and otherwise takes the "no" path back to stage select. The client
+# holds that byte at 0 until all 8 parts are in hand. The block is reordered
+# within its own twelve words, so it needs no free space.
+#
+# ONLY the launch goal gets these. The other goals need the launches: a failed
+# shuttle is one of the ways the endgame opens. The world's logic matches - the
+# Sigma Stages entrance needs all 8 parts under this goal.
+LAUNCH_PROMPT_ADDR = 0x800F1744
+LAUNCH_LOCK: tuple[tuple[int, bytes, str], ...] = (
+    (0x800EFDF8, bytes(4), "results overlay"),
+    (0x800EFE40, bytes(4), "results overlay"),
+    (0x800FA0CC, bytes.fromhex("0c000010"), "enigma fallout overlay"),
+    (LAUNCH_PROMPT_ADDR, b"".join(word.to_bytes(4, "little") for word in (
+        0x806400CA,     # 1744  lb    $a0, 0xCA($v1)    score modifier
+        0x14400004,     # 1748  bnez  $v0, 0x800F175C   "no" was selected
+        0x92020002,     # 174C  lbu   $v0, 2($s0)
+        0x18800002,     # 1750  blez  $a0, 0x800F175C   not ready: same as "no"
+        0x24420001,     # 1754  addiu $v0, $v0, 1
+        0x0803C5DC,     # 1758  j     0x800F1770        "yes": next step
+        0x24040001,     # 175C  addiu $a0, $zero, 1     (harmless delay slot)
+        0xA0640030,     # 1760  sb    $a0, 0x30($v1)    close the prompt
+    )), "hub overlay"),
+)
+
 # ---- Exit Stage button ------------------------------------------------------
 # Vanilla decides availability in the pause handler at 0x8003322C:
 #
@@ -526,6 +582,15 @@ def patch_rom(world: "MMX5World", patch: MMX5ProcedurePatch) -> None:
         seed_edits.append({"addr": LAUNCH_ROLL_ADDR,
                            "hex": LAUNCH_ROLL_VANILLA.hex(),
                            "region": LAUNCH_ROLL_REGION})
+    else:
+        for addr, payload, region in SHUTTLE_CERTAIN:
+            seed_edits.append({"addr": addr, "hex": payload.hex(),
+                               "region": region})
+
+    if world.options.goal == "launch":
+        for addr, payload, region in LAUNCH_LOCK:
+            seed_edits.append({"addr": addr, "hex": payload.hex(),
+                               "region": region})
 
     if world.options.text_skip:
         # One toggle drives both: anyone who wants instant text wants it to

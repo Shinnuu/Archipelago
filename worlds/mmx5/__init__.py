@@ -389,8 +389,15 @@ class MMX5World(World):
         endgame_needs = set(item_groups["Weapons"])
         if self.options.stage_unlocks:
             endgame_needs |= set(names.ACCESS_ITEMS)
+        # Under the launch goal the disc refuses to launch until all 8 parts
+        # are in hand (Rom.LAUNCH_LOCK), and nothing but a launch opens the
+        # endgame - so the parts gate it too. Without this, fill could put
+        # another player's progression behind parts it does not know are needed.
+        launcher_needs = ({names.ENIGMA_PART: 4, names.SHUTTLE_PART: 4}
+                          if self.options.goal == "launch" else {})
         self.multiworld.get_entrance("Stage Select -> Sigma Stages", self.player).access_rule = \
-            lambda state: state.has_all(endgame_needs, self.player)
+            lambda state: state.has_all(endgame_needs, self.player) \
+                and state.has_all_counts(launcher_needs, self.player)
 
         # Stage access. Enforced in-game by the client zeroing the hub's
         # slot -> stage-id table (0x800F5050), which makes confirming a locked
@@ -505,9 +512,8 @@ class MMX5World(World):
                 forbid_items_for_player(location, launcher_parts, other)
 
         if self.options.goal == "launch":
-            # Victory = a successful launch, which the client only powers
-            # once ALL 8 parts are received (score stays 0 otherwise, and
-            # the game's own score<=0 gate fails the launch cleanly).
+            # Victory = a successful launch, which the disc and client only
+            # allow once ALL 8 parts are received.
             self.multiworld.completion_condition[self.player] = \
                 lambda state: state.has(names.ENIGMA_PART, self.player, 4) \
                     and state.has(names.SHUTTLE_PART, self.player, 4)

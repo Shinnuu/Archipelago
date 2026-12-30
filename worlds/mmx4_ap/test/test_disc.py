@@ -166,6 +166,33 @@ class TestEdits(unittest.TestCase):
         self.assertEqual(len({disc.seed_identity(*a) for a in (("A", 1), ("A", 2), ("B", 1), ("A1", 1))}), 4)
 
 
+class TestChoosingADisc(unittest.TestCase):
+    """Through Archipelago's own settings, which check a path when it is read."""
+    def patch_with(self, folder: str, rom_file: str) -> str:
+        from .. import MMX4World
+        path = os.path.join(folder, "AP_1_P1.apx4")
+        made = Rom.MMX4Patch(path, player=1, player_name="P1", server="")
+        made.seed = seed()
+        made.write()
+        group = type(MMX4World.settings)()
+        group.rom_file = group.RomFile(rom_file)
+        with patch.object(Rom, "base_image_path", lambda: group.rom_file), patch.object(Rom, "host_palettes", return_value={}), \
+                patch("settings.no_gui", True), self.assertRaises(ValueError) as raised:
+            Rom.MMX4Patch(path).patch(path[:-5] + ".cue")
+        self.assertFalse(os.path.exists(path[:-5] + ".bin"))
+        return str(raised.exception)
+
+    def test_a_wrong_file_and_no_file_both_say_what_to_do(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            junk = os.path.join(folder, "aaa.bin")
+            with open(junk, "wb") as f:
+                f.write(b"not a disc")
+            for rom_file, words in ((junk, "not a raw disc image"), (os.path.join(folder, "gone.bin"), "found or chosen")):
+                message = self.patch_with(folder, rom_file)
+                self.assertIn(words, message)
+                self.assertIn("host.yaml", message)
+
+
 class TestPalettes(unittest.TestCase):
     def test_the_table_the_hook_reads(self) -> None:
         pairs = palettes.recolor_pairs({"zero": "emerald"})

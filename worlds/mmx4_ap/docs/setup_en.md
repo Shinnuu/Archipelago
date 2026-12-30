@@ -17,7 +17,8 @@ Open **Options Creator** in the Launcher, choose **MMX4**, and pick your options
 
 ## Play
 1. In the Launcher choose **Open Patch** and select your `.apx4` file.
-2. The first time, you are asked for your Mega Man X4 disc image. Choose the `.bin`, not the `.cue`.
+2. The first time, you are asked for your Mega Man X4 disc image (choose the `.bin`, not the `.cue`) and for
+   `EmuHawk.exe`, which is BizHawk's program.
 3. The patched disc is written next to the patch file as a `.bin` and a `.cue`, and BizHawk opens with it. If you
    are asked for a disc in BizHawk, choose the `.cue`.
 4. The client opens too. Type the server address and your slot name, and connect.
@@ -40,6 +41,6 @@ patch again. The new disc has the same name, so your memory card carries over.
 - **"This seed is for Zero, but this save file is X's"**: start a new game as the right character.
 - **"This save already has finished locations the server has never seen"**: this happens if you played before
   connecting. Keep playing; they are sent with your next check.
-- **The patch file asks for a disc it then refuses**: the message says what is wrong with the file. To choose
-  another one, edit `rom_file` under `mmx4_ap_options` in `host.yaml`.
+- **Your disc image is refused**: the message says what is wrong with the file. To choose another one, open
+  `host.yaml` from the Launcher, delete the `rom_file` line under `mmx4_ap_options`, save, and open the patch again.
 - **No weapons in the intro stage**: that is intended. They arrive on the stage select.

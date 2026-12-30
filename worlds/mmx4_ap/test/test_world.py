@@ -261,6 +261,38 @@ class TestRandomizeOptions(MMX4TestBase):
         self.assertTrue(OPTION_GROUPS)
 
 
+class TestWebPages(unittest.TestCase):
+    """What Archipelago's website tests ask of a world, without needing Flask."""
+    def test_the_guide_and_the_game_page_are_where_the_site_looks(self) -> None:
+        import pkgutil
+        for tutorial in MMX4World.web.tutorials:
+            self.assertTrue(pkgutil.get_data(MMX4World.__module__, f"docs/{tutorial.file_name}"))
+        for language in MMX4World.web.game_info_languages:
+            self.assertTrue(pkgutil.get_data(MMX4World.__module__, f"docs/{language}_{names.GAME}.md"))
+
+    def test_the_game_page_has_the_right_numbers(self) -> None:
+        import pkgutil
+        page = pkgutil.get_data(MMX4World.__module__, f"docs/en_{names.GAME}.md").decode()
+        rows = {row.split("|")[1].strip(): row.split("|")[2:4] for row in page.splitlines() if row.count("|") == 4}
+        for label, count in {
+                "Mavericks": 8, "Heart Tanks": 8, "Sub Tanks, W Tank, EX Tank": 4, "Armor capsules": 5, "Rematches (optional)": 8}.items():
+            self.assertEqual([int(cell) for cell in rows[label]], [count, count], label)
+        for row, cells in {
+                "Loose energy and 1-UPs (optional)": [len(pickup_checks(c)) for c in (names.X, names.ZERO)],
+                "Colonel, Double or Iris, General": [
+                    len(set(locations_for(c, False, False)) & set(names.ENDGAME_LOCATIONS)) for c in (names.X, names.ZERO)]}.items():
+            self.assertEqual([int(cell) for cell in rows[row]], cells, row)
+        for weapon, technique in names.ZERO_TECHNIQUE.items():
+            self.assertIn(f"| {weapon} | {weapon} | {technique}", page)
+
+    def test_every_option_explains_itself(self) -> None:
+        for name, option in MMX4Options.type_hints.items():
+            self.assertTrue(option.__doc__ and option.display_name, name)
+        grouped = {option for group in OPTION_GROUPS for option in group.options}
+        ours = {option for option in MMX4Options.type_hints.values() if option.__module__.endswith("mmx4_ap.options")}
+        self.assertEqual({o.__name__ for o in ours - grouped}, {"Character"})      # stays at the top
+
+
 class TestWorldInfo(unittest.TestCase):
     def test_client_floor_matches_the_manifest(self) -> None:
         import json

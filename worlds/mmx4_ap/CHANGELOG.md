@@ -13,3 +13,4 @@ First version.
 - Convenience: Exit Stage Anytime, Text Skip, Skip Intro Videos.
 - Stage music shuffle, and colours for X, Zero and the Ultimate Armor.
 - DeathLink.
+- Fixes a rare hang of the original game, on a loading screen or a boss's WARNING.

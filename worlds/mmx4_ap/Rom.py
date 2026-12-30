@@ -84,15 +84,17 @@ class MMX4Patch(APAutoPatchInterface):
         if os.path.exists(stem + ".bin") and os.path.exists(stem + ".cue"):
             logger.info("The patched disc already exists: %s.cue", stem)
             return
-        source = base_image_path()
         seed = self.seed._replace(palettes=palettes.settle(
             self.seed.palettes, host_palettes(), self.player_name))
+        # Asking for the path can open a file picker, and checks what it is given.
+        advice = ("To choose another file, open host.yaml, delete the `rom_file` line under "
+                  "`mmx4_ap_options`, save it, and open the patch again.")
         try:
-            write_disc(source, stem + ".bin", seed)
+            write_disc(base_image_path(), stem + ".bin", seed)
         except disc.WrongImage as error:
-            raise ValueError(
-                f"Cannot patch {source}\n\n{error}\n\nTo choose another file, edit `rom_file` under "
-                f"`mmx4_ap_options` in host.yaml.") from error
+            raise ValueError(f"The Mega Man X4 disc image cannot be used.\n\n{error}\n\n{advice}") from error
+        except FileNotFoundError as error:
+            raise ValueError(f"No Mega Man X4 disc image was found or chosen.\n\n{advice}") from error
         with open(stem + ".cue", "w", newline="\n") as cue:
             cue.write(f'FILE "{os.path.basename(stem)}.bin" BINARY\n'
                       f"  TRACK 01 MODE2/2352\n"

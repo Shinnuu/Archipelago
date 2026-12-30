@@ -70,7 +70,7 @@ class StageUnlocks(Toggle):
 class ExitStageAnytime(DefaultOnToggle):
     """Let you quit out of a stage you have not cleared yet.
 
-    Normally the pause menu only offers "Exit" once that stage's boss is beaten.
+    Normally the pause menu only offers "Escape" once that stage's boss is beaten.
     With this on it is always offered, in every stage except the intro.
     """
     display_name = "Exit Stage Anytime"

@@ -190,10 +190,10 @@ and the capsule dialog still plays, but the item is whatever the seed put
 there, and it arrives from the server. Everything you own came through the
 client, so what the client says you have is what you have. The one exception
 is a seed with `parts_in_pool` off: Parts are not items there, so Reploids
-still hand them over at the Mission Report. (A disc patched by
-a version before 0.5.0 still hands out its own items; the client tells you if
-you are on one, and re-patching from your original disc fixes it without a
-new seed.)
+still hand them over at the Mission Report. (A disc patched by a
+version before 0.5.0 still hands out its own items, and the client tells you if
+you are on one. Re-patching from your original disc fixes that, except that on a
+seed generated before 0.5.0 the game goes on giving Parts and unlocking Zero.)
 
 **Some items wait until you visit the place they belong.** An armor part or a
 tank you receive from someone else is not applied to your save until you have

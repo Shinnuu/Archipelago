@@ -628,7 +628,8 @@ class MMX6Client(BizHawkClient):
                 "MMX6: this disc was patched by an older version of this "
                 "world. The game will still hand out its own armor pieces, "
                 "tanks and Parts on top of the server's items. Re-patch from "
-                "your original disc to fix that - no new seed is needed.")
+                "your original disc to stop that. On a seed generated before "
+                "0.5.0 it will still give Parts and unlock Zero.")
 
     # ---- item accounting ---------------------------------------------------
 

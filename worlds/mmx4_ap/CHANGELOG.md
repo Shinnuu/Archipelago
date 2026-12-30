@@ -1,6 +1,6 @@
 # MMX4 changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-30
 First version.
 - Play a whole seed as X or as Zero, chosen in the YAML.
 - 30 checks as X and 29 as Zero: every Maverick, Heart Tank, tank and armor

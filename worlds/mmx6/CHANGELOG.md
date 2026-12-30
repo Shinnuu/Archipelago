@@ -1,7 +1,7 @@
 # Mega Man X6 apworld — changelog
 
 
-## 0.5.0 — unreleased
+## 0.5.0 — 2026-12-30
 
 **The game no longer hands out its own items on top of the server's.** Until
 now an armor capsule still gave you its armor piece, a tank pickup its tank, a

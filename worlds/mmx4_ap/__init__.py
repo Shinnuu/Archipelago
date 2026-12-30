@@ -11,12 +11,12 @@ import settings
 from BaseClasses import CollectionState, Region, Tutorial
 from worlds.AutoWorld import WebWorld, World
 
-from . import disc, names, rules
+from . import disc, names, palettes, rules
 from .client import MMX4Client  # noqa: F401  (importing it registers the client)
 from .items import MMX4Item, item_groups, item_table, pool_for
 from .locations import (MMX4Location, location_groups, location_stage, location_table,
                         locations_for)
-from .options import MMX4Options
+from .options import OPTION_GROUPS, RANDOMIZED_OPTIONS, MMX4Options
 from .Rom import MMX4Patch, seed_data
 
 
@@ -32,9 +32,16 @@ class MMX4Settings(settings.Group):
 
     rom_file: RomFile = RomFile("Megaman X4.bin")
 
+    # A colour named here beats the one in the YAML, so it can be changed by
+    # patching again without a new seed. "unset" leaves the YAML in charge.
+    x_palette: str = palettes.UNSET
+    zero_palette: str = palettes.UNSET
+    ultimate_palette: str = palettes.UNSET
+
 
 class MMX4Web(WebWorld):
     theme = "ice"
+    option_groups = OPTION_GROUPS
     bug_report_page = "https://github.com/Shinnuu/Archipelago/issues"
     tutorials = [Tutorial(
         "Multiworld Setup Guide",
@@ -81,21 +88,33 @@ class MMX4World(World):
     def _locked_stages(self) -> list[str]:
         return [s for s in names.STAGES if s != self.starting_stage] if self.starting_stage else []
 
+    def _pool(self) -> list[str]:
+        return pool_for(self.character, self._locked_stages, bool(self.options.secret_armors_in_pool))
+
     def _locations(self) -> list[str]:
         return locations_for(self.character, bool(self.options.rematch_checks),
                              bool(self.options.pickupsanity))
 
+    def _roll_options(self) -> None:
+        for name in RANDOMIZED_OPTIONS:
+            option = getattr(self.options, name)
+            option.value = self.random.choice(sorted(set(type(option).options.values())))
+        logging.info("MMX4 (%s): randomize_options picked %s", self.player_name, ", ".join(
+            f"{name}={getattr(self.options, name).current_key}" for name in RANDOMIZED_OPTIONS))
+
     def generate_early(self) -> None:
+        if self.options.randomize_options:
+            self._roll_options()
         if self.options.stage_unlocks:
             self.starting_stage = self.random.choice(names.STAGES)
         # Items with no location to go to are dropped without an error, so make
-        # room here. Only X with stage_unlocks and neither location option gets
-        # this far short, and the rematches cover it.
-        if len(pool_for(self.character, self._locked_stages)) > len(self._locations()):
+        # room here. Only X with stage_unlocks and neither location option comes up
+        # short, and the rematches cover it.
+        if len(self._pool()) > len(self._locations()):
             self.options.rematch_checks.value = 1
             logging.info("MMX4 (%s): stage_unlocks needs more locations, so rematch_checks was "
                          "turned on.", self.player_name)
-        assert len(pool_for(self.character, self._locked_stages)) <= len(self._locations())
+        assert len(self._pool()) <= len(self._locations())
 
     def create_item(self, name: str) -> MMX4Item:
         data = item_table[name]
@@ -133,7 +152,7 @@ class MMX4World(World):
     def create_items(self) -> None:
         if self.starting_stage:
             self.push_precollected(self.create_item(names.access_item(self.starting_stage)))
-        pool = pool_for(self.character, self._locked_stages)
+        pool = self._pool()
         room = len(self.multiworld.get_unfilled_locations(self.player))
         pool += [self.get_filler_item_name() for _ in range(room - len(pool))]
         self.multiworld.itempool += [self.create_item(name) for name in pool]
@@ -183,4 +202,5 @@ class MMX4World(World):
 
     def fill_slot_data(self) -> dict[str, Any]:
         return self.options.as_dict("character", "pickupsanity", "rematch_checks", "stage_unlocks",
-                                    "exit_stage_anytime", "death_link")
+                                    "exit_stage_anytime", "secret_armors_in_pool", "starting_hp",
+                                    "heart_tank_value", "death_link")

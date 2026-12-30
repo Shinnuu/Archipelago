@@ -301,6 +301,27 @@ class TestGrants(ClientTest):
         self.assertEqual(self.e(c.E_TANKS), 0x70)
         self.assertEqual(self.e(c.E_MAX_HP), 0x30)
 
+    async def test_starting_life_and_heart_value(self) -> None:
+        await self.settle()
+        self.ctx.slot_data.update(starting_hp=10, heart_tank_value=5)
+        self.engine(c.E_MAX_HP, 10)
+        self.ctx.give(names.HEART_TANK, names.HEART_TANK)
+        await self.poll()
+        self.assertEqual(self.e(c.E_MAX_HP), 20)
+        self.ctx.slot_data.update(starting_hp=126, heart_tank_value=64)
+        await self.poll()
+        self.assertEqual(self.e(c.E_MAX_HP), 126)
+        self.ctx.slot_data.update(starting_hp=None, heart_tank_value="x")
+        self.engine(c.E_MAX_HP, 32)
+        await self.poll()
+        self.assertEqual(self.e(c.E_MAX_HP), 36)
+
+    async def test_ultimate_armor_is_the_whole_set(self) -> None:
+        await self.settle()
+        self.ctx.give(names.ULTIMATE_ARMOR)
+        await self.poll()
+        self.assertEqual((self.e(c.E_SECRET_FORM), self.e(c.E_ARMOR), self.e(c.E_ARM_TYPE)), (1, 0x0F, 2))
+
     async def test_a_chosen_arm_part_is_left_alone(self) -> None:
         await self.settle()
         self.ctx.give(names.ARMOR_PLASMA)
@@ -341,6 +362,7 @@ class TestGrants(ClientTest):
         self.engine(c.E_TANKS, 0xF0)
         self.engine(c.E_MAX_HP, 0x30)
         self.engine(c.E_AP_WEAPONS, 0xFF)
+        self.engine(c.E_SECRET_FORM, 1)
         before = bytes(self.mem)
         await self.poll(3)
         self.assertEqual(bytes(self.mem), before)

@@ -29,6 +29,11 @@ Your original disc image is never changed.
 Save with the game's own save screen, on the memory card, as well as with savestates. Your items and checks are kept
 by the server, so an older save only costs you the stages you have to replay.
 
+## Changing colours later
+You can change your colours without a new seed. Under `mmx4_ap_options` in `host.yaml`, set `x_palette`,
+`zero_palette` or `ultimate_palette` to a colour (or `random`), delete the patched `.bin` and `.cue`, and open the
+patch again. The new disc has the same name, so your memory card carries over.
+
 ## If something goes wrong
 - **"This disc was made for a different seed or slot"**: open the `.apx4` that belongs to the seed and slot you
   are connected to.

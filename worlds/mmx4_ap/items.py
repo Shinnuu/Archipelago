@@ -33,7 +33,8 @@ item_table: dict[str, ItemData] = {
     names.SUB_TANK:   ItemData(BASE_ID + 21, ItemClassification.useful),
     names.W_TANK:     ItemData(BASE_ID + 22, ItemClassification.useful),
     names.EX_TANK:    ItemData(BASE_ID + 23, ItemClassification.useful),
-    # +60..69  reserved: secret armors
+    names.ULTIMATE_ARMOR: ItemData(BASE_ID + 60, ItemClassification.useful),
+    names.BLACK_ZERO:     ItemData(BASE_ID + 61, ItemClassification.filler),    # looks only
     **{name: ItemData(BASE_ID + 70 + i, ItemClassification.filler)
        for i, name in enumerate(names.FILLER)},
     **{name: ItemData(BASE_ID + 80 + i, ItemClassification.progression)
@@ -44,6 +45,7 @@ item_groups = {
     "Weapons": set(names.WEAPONS),
     "Armor": set(names.ARMOR_PARTS),
     "Armor Arms": set(names.ARMOR_ARMS),
+    "Secret Armors": set(names.SECRET_ARMOR.values()),
     "Tanks": {names.SUB_TANK, names.W_TANK, names.EX_TANK},
     "Stage Access": set(names.ACCESS_ITEMS),
     "Filler": set(names.FILLER),
@@ -52,11 +54,13 @@ item_groups = {
 }
 
 
-def pool_for(character: int, locked_stages: list[str]) -> list[str]:
+def pool_for(character: int, locked_stages: list[str], secret_armor: bool = False) -> list[str]:
     """Every item the seed must place, before filler."""
     pool = list(names.WEAPONS)
     if character == names.X:
         pool += names.ARMOR_PARTS       # Zero cannot wear them
     pool += [names.HEART_TANK] * 8 + [names.SUB_TANK] * 2 + [names.W_TANK, names.EX_TANK]
     pool += [names.access_item(stage) for stage in locked_stages]
+    if secret_armor:
+        pool.append(names.SECRET_ARMOR[character])
     return pool

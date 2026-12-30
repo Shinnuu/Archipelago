@@ -39,6 +39,7 @@ ENGINE, ENGINE_LEN = 0x1721C0, 0x64
 E_STATE = 0x00
 E_STAGE, E_SECTION = 0x0C, 0x0D
 E_REMATCH = 0x2E                    # 8 bytes; rematch flags in Final Weapon 2 only
+E_SECRET_FORM = 0x37                # Ultimate Armor for X, Black Zero for Zero
 E_CHARACTER = 0x43
 E_LIVES = 0x44
 E_MAX_HP = 0x46
@@ -79,7 +80,6 @@ P_WEAPONS = 0xB9
 PLAYER_NORMAL, PLAYER_DEAD = 1, 2
 HP_KILL = 0x80                      # the exact value the damage check dies on
 
-MAX_HP_BASE, MAX_HP_FULL, HEART_VALUE = 0x20, 0x30, 2
 ENERGY_FULL = 0x30
 LIVES_CAP = 9
 # What the game's own pickups are worth.
@@ -227,6 +227,10 @@ def grants(game: Game, items: dict[str, int], checked: set[str], slot_data: dict
         if items.get(part):
             armor |= names.ARMOR_BIT[part]
             arms |= names.ARM_TYPE.get(part, 0)
+    if items.get(names.ULTIMATE_ARMOR):     # comes complete, with the Plasma Shot
+        armor, arms = 0x0F, arms | names.ARM_TYPE[names.ARMOR_PLASMA]
+    if items.get(names.ULTIMATE_ARMOR) or items.get(names.BLACK_ZERO):
+        raise_to(ENGINE, E_SECRET_FORM, e[E_SECRET_FORM], e[E_SECRET_FORM] or 1)
     if armor:
         add_bits(ENGINE, E_ARMOR, e[E_ARMOR], armor)
     if arms:
@@ -241,9 +245,16 @@ def grants(game: Game, items: dict[str, int], checked: set[str], slot_data: dict
     tanks |= 0x40 if items.get(names.W_TANK) else 0
     tanks |= 0x80 if items.get(names.EX_TANK) else 0
     add_bits(ENGINE, E_TANKS, e[E_TANKS], tanks)
-    max_hp = min(MAX_HP_FULL, MAX_HP_BASE + HEART_VALUE * items.get(names.HEART_TANK, 0))
+    max_hp = min(disc.MAX_LIFE, _setting(slot_data, "starting_hp", 32)
+                 + _setting(slot_data, "heart_tank_value", 2) * min(8, items.get(names.HEART_TANK, 0)))
     raise_to(ENGINE, E_MAX_HP, e[E_MAX_HP], max(max_hp, e[E_MAX_HP]))
     return writes
+
+
+def _setting(slot_data: dict, key: str, default: int) -> int:
+    """Slot data comes from the server and may be older or newer than this client."""
+    value = slot_data.get(key, default)
+    return max(0, min(disc.MAX_LIFE, value)) if isinstance(value, int) else default
 
 
 class MMX4Client(BizHawkClient):

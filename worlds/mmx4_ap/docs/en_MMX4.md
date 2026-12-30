@@ -43,8 +43,18 @@ touching one sends its check.
   Select on the stage select to switch between them.
 - Eight Heart Tanks, two Sub Tanks, the W Tank and the EX Tank.
 - Access Codes for each stage, if you turn on Stage Unlocks.
+- The Ultimate Armor for X or Black Zero for Zero, if you turn on Secret Armors In Pool.
 - Life energy, weapon energy and extra lives as filler.
+
+## What else can be changed?
+| | |
+|---|---|
+| Difficulty | Starting life, life per Heart Tank, boss health, boss damage, weapon damage, which weapon each Maverick is weak to |
+| Convenience | Leave any stage from the pause menu, skip text, skip the opening movie |
+| Looks and sound | Shuffled stage music, and colours for X, Zero and the Ultimate Armor |
+
+A Maverick's health, damage and weaknesses are the same in his stage and in his rematch.
 
 ## When do items take effect?
 Weapons, tanks and Heart Tanks work as soon as they arrive. Armor appears the next time you enter a stage or
-respawn. Nothing is given during the intro stage; it is all waiting for you on the stage select.
+respawn, and the Ultimate Armor the next time a stage loads. Nothing is given during the intro stage; it is all waiting for you on the stage select.

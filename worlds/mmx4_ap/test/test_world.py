@@ -1,9 +1,10 @@
 import itertools
 import unittest
 
-from .. import MMX4World, names, rules
+from .. import MMX4World, disc, names, palettes, rules, tables
 from ..items import BASE_ID, item_table, pool_for
 from ..locations import location_table, locations_for
+from ..options import OPTION_GROUPS, RANDOMIZED_OPTIONS, MMX4Options
 from ..pickups import PICKUPS, WALRUS_UPPER_ROUTE, pickup_checks
 from . import MMX4TestBase
 
@@ -55,13 +56,14 @@ class TestTables(unittest.TestCase):
 
 class TestCapacity(unittest.TestCase):
     def test_every_option_mix_fits(self) -> None:
-        for character, pickups, rematches, unlocks in itertools.product((0, 1), repeat=4):
-            with self.subTest(character=character, pickups=pickups, rematches=rematches, unlocks=unlocks):
-                pool = pool_for(character, names.STAGES[1:] if unlocks else [])
+        for character, pickups, rematches, unlocks, armor in itertools.product((0, 1), repeat=5):
+            with self.subTest(character=character, pickups=pickups, rematches=rematches, unlocks=unlocks,
+                              armor=armor):
+                pool = pool_for(character, names.STAGES[1:] if unlocks else [], bool(armor))
                 room = locations_for(character, bool(rematches), bool(pickups))
                 short = len(pool) - len(room)
                 if (character, pickups, rematches, unlocks) == (names.X, 0, 0, 1):
-                    self.assertEqual(short, 2)      # generate_early turns the rematches on
+                    self.assertEqual(short, 2 + armor)      # generate_early turns the rematches on
                 else:
                     self.assertLessEqual(short, 0)
 
@@ -187,6 +189,76 @@ class TestStageUnlocksZero(MMX4TestBase):
         self.assertFalse(self.world.options.rematch_checks)
         self.assertEqual(len(self.multiworld.itempool),
                          len(self.multiworld.get_unfilled_locations(self.player)))
+
+
+class TestSecretArmor(MMX4TestBase):
+    options = {"character": "zero", "secret_armors_in_pool": True, "stage_unlocks": True}
+
+    def test_only_his_own(self) -> None:
+        self.assertEqual(len(self.get_items_by_name(names.BLACK_ZERO)), 1)
+        self.assertFalse(self.get_items_by_name(names.ULTIMATE_ARMOR))
+
+
+class TestRolls(MMX4TestBase):
+    options = {"character": "x", "boss_hp_randomization": "chaotic", "boss_damage": "strong",
+               "weapon_damage": "weak", "boss_weaknesses": True, "stage_music": True,
+               "secret_armors_in_pool": True}
+
+    def test_everything_rolled_is_in_range(self) -> None:
+        from ..Rom import seed_data, shuffled_music
+        seed = seed_data(self.world)
+        self.assertEqual(set(seed.boss_life), {n for n, b in tables.BOSSES.items() if b.fill_sites})
+        self.assertTrue(all(12 <= life <= 120 for life in seed.boss_life.values()))
+        self.assertTrue(all(1.2 <= scale <= 2 for scale in seed.boss_attack.values()))
+        self.assertTrue(all(0.5 <= scale <= 0.9 for scale in seed.weapon_scale.values()))
+        for stage, order in seed.weaknesses.items():
+            self.assertEqual(sorted(order), list(range(8)), stage)
+        self.assertEqual(sorted(seed.music.values()), sorted(tables.THEMES))
+        for _ in range(20):
+            for place, theme in shuffled_music(self.world).items():
+                self.assertNotEqual(theme, tables.home_theme(place, names.X))
+        self.assertLessEqual({"boss_lookups", "boss_attack", "life_bars", "archive_id", "secret_armor"},
+                             set(seed.options))
+
+    def test_the_patch_file_carries_it_all(self) -> None:
+        import json
+        from ..Rom import seed_data
+        seed = seed_data(self.world)
+        self.assertEqual(disc.SeedData(**json.loads(json.dumps(seed._asdict()))), seed)
+
+
+class TestPlainSeed(MMX4TestBase):
+    options = {"character": "x"}
+
+    def test_defaults_leave_the_numbers_alone(self) -> None:
+        from ..Rom import seed_data
+        seed = seed_data(self.world)
+        self.assertEqual(set(seed.options), {"exit_stage_anytime", "text_skip", "skip_intro_videos"})
+        self.assertFalse(seed.boss_life or seed.boss_attack or seed.weapon_scale or seed.weaknesses or seed.music)
+
+
+class TestLifeBars(unittest.TestCase):
+    def test_only_when_life_can_leave_what_the_game_draws(self) -> None:
+        from types import SimpleNamespace as S
+        from ..Rom import roll_seed
+        for start, step, wanted in ((32, 2, False), (40, 1, False), (31, 0, True), (32, 3, True), (48, 0, False),
+                                    (49, 0, True)):
+            options = S(starting_hp=S(value=start), heart_tank_value=S(value=step), **dict.fromkeys((
+                "boss_hp_randomization", "boss_damage", "weapon_damage", "boss_weaknesses", "stage_music",
+                "secret_armors_in_pool"), 0), **{f"{name}_palette": S(current_key="vanilla") for name in palettes.TARGETS})
+            groups = roll_seed(S(options=options, random=None, character=names.X))["groups"]
+            self.assertEqual("life_bars" in groups, wanted, (start, step))
+
+
+class TestRandomizeOptions(MMX4TestBase):
+    options = {"character": "x", "randomize_options": True, "starting_hp": 40}
+
+    def test_it_still_fits_and_keeps_the_dials(self) -> None:
+        self.assertEqual(len(self.multiworld.itempool),
+                         len(self.multiworld.get_unfilled_locations(self.player)))
+        self.assertEqual((self.world.options.starting_hp.value, self.world.options.character.value), (40, 0))
+        self.assertLessEqual(set(RANDOMIZED_OPTIONS), set(MMX4Options.type_hints))
+        self.assertTrue(OPTION_GROUPS)
 
 
 class TestWorldInfo(unittest.TestCase):

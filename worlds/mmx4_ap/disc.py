@@ -9,9 +9,9 @@ the edits straight back to the original bytes and the patch silently does
 nothing.
 """
 import hashlib
-from typing import BinaryIO, Iterable, NamedTuple
+from typing import BinaryIO, Callable, Iterable, NamedTuple
 
-from . import names
+from . import names, palettes, tables
 from .patch_data import BASE_EDITS, HOOK_ADDR, HOOK_CODE, OPTION_EDITS
 from .pickups import PICKUPS
 
@@ -38,7 +38,16 @@ OFF_PICKUP_MODE = 0x40                  # 48 bytes: 0 = a check, 1 = an ordinary
 OFF_PICKUP_RECORD = 0x70                # 48 bytes: 1 = touched
 OFF_PICKUP_TABLE = 0xA0                 # u16 low halves of the placement addresses
 
+# Tables after the block: zero means "as in the base game".
+BOSS_HP_TABLE = AP_BLOCK + 0x100        # full life, by main object id
+BOSS_ATTACK_TABLE = AP_BLOCK + 0x150    # damage dealt in 32nds, by main object id
+OPTION_TABLES_LEN = 0x1A4 - 0x100
+RECOLOR_TABLE = AP_BLOCK - 0x400        # {archive, count, count x {byte offset, colour}}
+RECOLOR_LEN = 0x400
+
 ALL_STAGES = 0xFF
+START_LIFE_SITE = 0x8001FBC0            # li v0, 32 in the new-game setup
+MAX_LIFE = 126                          # 127 counts up to the value that means death
 
 
 class SeedData(NamedTuple):
@@ -51,6 +60,16 @@ class SeedData(NamedTuple):
     options: list[str]                  # keys of OPTION_EDITS
     pickupsanity: bool
     starting_access: int
+    # Everything below was added after the first version, so it needs a default:
+    # an older patch file does not have it.
+    starting_life: int = 32
+    boss_life: dict[str, int] = {}          # by name in tables.BOSSES
+    boss_attack: dict[str, float] = {}      # by name in tables.BOSSES
+    weapon_scale: dict[str, float] = {}     # by name in tables.WEAPON_ATTACKS
+    weaknesses: dict[str, list[int]] = {}   # Maverick -> which weapon slot each slot copies
+    music: dict[str, str] = {}              # place -> theme
+    character: int = 0
+    palettes: dict[str, str] = {}           # by name in palettes.TARGETS -> preset
 
 
 def seed_identity(seed_name: str, slot: int) -> bytes:
@@ -76,14 +95,97 @@ def ap_block(seed: SeedData) -> bytes:
     return bytes(block)
 
 
-def build_edits(seed: SeedData) -> list[tuple[str, int, bytes]]:
-    """[(label, RAM address, bytes)] for this seed. Refuses overlapping edits."""
+def option_tables(seed: SeedData) -> bytes:
+    out = bytearray(OPTION_TABLES_LEN)
+    for name, life in seed.boss_life.items():
+        out[tables.BOSSES[name].object_id] = life
+    for name, scale in seed.boss_attack.items():
+        out[BOSS_ATTACK_TABLE - BOSS_HP_TABLE + tables.BOSSES[name].object_id] = round(scale * 32)
+    return bytes(out)
+
+
+def recolor_table(recolor: dict[int, list[tuple[int, int]]]) -> bytes:
+    out = bytearray()
+    for archive, pairs in recolor.items():
+        out += archive.to_bytes(2, "little") + len(pairs).to_bytes(2, "little")
+        for offset, colour in pairs:
+            out += offset.to_bytes(2, "little") + colour.to_bytes(2, "little")
+    if len(out) + 4 > RECOLOR_LEN:
+        raise ValueError("too many recoloured entries")
+    return bytes(out.ljust(RECOLOR_LEN, b"\0"))
+
+
+def scale_damage(damage: int, scale: float) -> int:
+    """Never zero, and never into the values that mean an instant kill."""
+    return max(1, min(tables.INSTANT_KILL - 1, int(damage * scale + 0.5)))
+
+
+def damage_edits(seed: SeedData, read: Callable[[int, int], bytes]) -> list[tuple[str, int, bytes]]:
+    """The damage tables that change, worked out from the ones on the disc.
+
+    Weaknesses move first and the scale is applied to what a weapon ends up
+    with. Only real damage is scaled: "bounces off", "ignored" and instant kills
+    stay what they are.
+    """
+    if not seed.weapon_scale and not seed.weaknesses:
+        return []
+    scale_of = {attack: seed.weapon_scale[weapon] for weapon, attacks in tables.WEAPON_ATTACKS.items()
+                if weapon in seed.weapon_scale for attack in attacks}
+    slots = tables.WEAKNESS_SLOTS[seed.character]
+    maverick = {address: name for name, address in tables.MAVERICK_DAMAGE.items()}
+    out = []
+    for address in tables.DAMAGE_TABLES:
+        old = read(address, tables.DAMAGE_TABLE_LEN)
+        new = bytearray(old)
+        for slot, source in enumerate(seed.weaknesses.get(maverick.get(address, ""), [])):
+            for into, from_ in zip(slots[slot], slots[source]):
+                new[2 * into:2 * into + 2] = old[2 * from_:2 * from_ + 2]
+        for attack, scale in scale_of.items():
+            reaction, damage = new[2 * attack], new[2 * attack + 1]
+            if reaction not in (tables.REACTION_BOUNCE, tables.REACTION_IGNORE) \
+                    and 0 < damage < tables.INSTANT_KILL:
+                new[2 * attack + 1] = scale_damage(damage, scale)
+        if new != old:
+            out.append((f"damage table 0x{address:08X}", address, bytes(new)))
+    return out
+
+
+def value_edits(seed: SeedData, read: Callable[[int, int], bytes]) -> list[tuple[str, int, bytes]]:
+    """Edits that carry a rolled number rather than being on or off."""
+    out = damage_edits(seed, read)
+    if seed.starting_life != 32:
+        out.append(("starting life", START_LIFE_SITE, bytes([seed.starting_life])))
+    for name, life in seed.boss_life.items():
+        for site in tables.BOSSES[name].fill_sites:
+            if read(site, 2) != bytes([tables.BOSS_LIFE, 0]):
+                raise ValueError(f"{name}'s life is not where it should be")
+            out.append((f"{name}'s life", site, bytes([life])))
+    for place, theme in seed.music.items():
+        for stage, section in tables.MUSIC_PLACES[place]:
+            # both characters' entries: only this seed's one is ever read
+            out.append((f"music: {place}", tables.MUSIC_TABLE + 8 * stage + 4 * section,
+                        bytes(tables.THEMES[theme]) * 2))
+    if seed.boss_life or seed.boss_attack:
+        out.append(("option tables", BOSS_HP_TABLE, option_tables(seed)))
+    recolor = palettes.recolor_pairs(seed.palettes)
+    if recolor:
+        out.append(("recolour table", RECOLOR_TABLE, recolor_table(recolor)))
+    return out
+
+
+def build_edits(seed: SeedData, read: Callable[[int, int], bytes]) -> list[tuple[str, int, bytes]]:
+    """[(label, RAM address, bytes)] for this seed. Refuses overlapping edits.
+    `read(address, length)` answers from the original program."""
     declared = list(BASE_EDITS)
-    for option in seed.options:
+    options = list(seed.options)
+    if palettes.recolor_pairs(seed.palettes):
+        options += [group for group in ("archive_id", "recolor") if group not in options]
+    for option in options:
         declared += OPTION_EDITS[option]
     edits = [(label, addr, bytes.fromhex(new)) for label, addr, _old, new in declared]
     edits.append(("hook code", HOOK_ADDR, bytes.fromhex(HOOK_CODE)))
     edits.append(("AP block", AP_BLOCK, ap_block(seed)))
+    edits += value_edits(seed, read)
     owner: dict[int, str] = {}
     for label, addr, data in edits:
         for at in range(addr, addr + len(data)):
@@ -158,6 +260,17 @@ def disc_offset(exe_lba: int, addr: int) -> int:
         raise ValueError(f"0x{addr:08X} is outside the program")
     sector, within = divmod(offset, USER_LEN)
     return (exe_lba + sector) * SECTOR_RAW + USER_OFF + within
+
+
+def program_reader(image: BinaryIO, exe_lba: int) -> Callable[[int, int], bytes]:
+    exe = _user(image, exe_lba, EXE_SIZE)
+
+    def read(addr: int, length: int) -> bytes:
+        at = EXE_HEADER + addr - EXE_BASE
+        if not EXE_HEADER <= at <= EXE_SIZE - length:
+            raise ValueError(f"0x{addr:08X} is outside the program")
+        return exe[at:at + length]
+    return read
 
 
 def apply_edits(image: BinaryIO, exe_lba: int, edits: Iterable[tuple[str, int, bytes]]) -> list[int]:

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from .. import Rom, disc, names
+from .. import Rom, disc, names, palettes, tables
 from ..patch_data import BASE_EDITS, OPTION_EDITS
 from ..pickups import PICKUPS
 
@@ -19,11 +19,36 @@ def seed(**changes) -> disc.SeedData:
     return disc.SeedData(**{**values, **changes})
 
 
+# Every option that rolls something, all at once.
+ROLLED = dict(
+    starting_life=1, boss_life={name: 120 for name, boss in tables.BOSSES.items() if boss.fill_sites},
+    boss_attack={name: 2.5 for name in tables.BOSSES},
+    weapon_scale={weapon: 2.0 for weapon in tables.WEAPON_ATTACKS},
+    weaknesses={stage: [1, 0, 2, 3, 4, 5, 6, 7] for stage in names.STAGES},
+    music=dict(zip(tables.MUSIC_PLACES, reversed(tables.THEMES))), palettes={"x": "crimson", "ultimate": "gold"})
+
+
+def reader(exe: bytes):
+    return lambda addr, length: exe[disc.EXE_HEADER + addr - disc.EXE_BASE:][:length]
+
+
 def make_exe() -> bytes:
     exe = bytearray(bytes(range(1, 252)) * (disc.EXE_SIZE // 251 + 1))[:disc.EXE_SIZE]
     for _label, addr, old, _new in [*BASE_EDITS, *(e for g in OPTION_EDITS.values() for e in g)]:
         at = disc.EXE_HEADER + addr - disc.EXE_BASE
         exe[at:at + len(old) // 2] = bytes.fromhex(old)
+    for boss in tables.BOSSES.values():
+        for site in boss.fill_sites:
+            at = disc.EXE_HEADER + site - disc.EXE_BASE
+            exe[at:at + 2] = bytes([tables.BOSS_LIFE, 0])
+    for address in tables.DAMAGE_TABLES:            # one point from everything, but
+        at = disc.EXE_HEADER + address - disc.EXE_BASE
+        exe[at:at + tables.DAMAGE_TABLE_LEN] = bytes([0, 1]) * 64
+        exe[at + 2 * 0x01:at + 2 * 0x01 + 2] = bytes([0xFF, 3])     # bounces off
+        exe[at + 2 * 0x02:at + 2 * 0x02 + 2] = bytes([0, 4])        # the weakness
+        exe[at + 2 * 0x0B:at + 2 * 0x0B + 2] = bytes([0, 5])        # and charged
+        exe[at + 2 * 0x16:at + 2 * 0x16 + 2] = bytes([0, 0x7F])     # an instant kill
+        exe[at + 2 * 0x12:at + 2 * 0x12 + 2] = bytes([0, 0])        # harmless
     return bytes(exe)
 
 
@@ -75,14 +100,56 @@ def stored_checksum(image: bytes, lba: int) -> int:
 class TestEdits(unittest.TestCase):
     def test_every_option_combination_builds_without_overlap(self) -> None:
         for options in ([], *([o] for o in OPTION_EDITS), list(OPTION_EDITS)):
-            disc.build_edits(seed(options=options))
+            disc.build_edits(seed(options=options), reader(make_exe()))
+            disc.build_edits(seed(options=options, **ROLLED), reader(make_exe()))
 
     def test_overlaps_are_refused(self) -> None:
         with self.assertRaises(ValueError):
-            disc.build_edits(seed(options=["stage_unlocks", "stage_unlocks"]))
+            disc.build_edits(seed(options=["stage_unlocks", "stage_unlocks"]), reader(make_exe()))
 
     def test_disc_options_all_have_edits(self) -> None:
-        self.assertEqual(set(Rom.DISC_OPTIONS), set(OPTION_EDITS))
+        self.assertLessEqual(set(Rom.DISC_OPTIONS), set(OPTION_EDITS))
+
+    def test_a_plain_seed_carries_no_rolled_edits(self) -> None:
+        self.assertEqual(disc.value_edits(seed(), reader(make_exe())), [])
+
+    def test_a_patch_file_from_before_the_options_still_opens(self) -> None:
+        old = {k: v for k, v in seed()._asdict().items()
+               if k in ("identity", "options", "pickupsanity", "starting_access")}
+        disc.build_edits(disc.SeedData(**old), reader(make_exe()))
+
+    def table(self, address: int, **changes) -> bytes:
+        edits = {addr: data for _label, addr, data in disc.damage_edits(seed(**changes), reader(make_exe()))}
+        return edits.get(address, b"")
+
+    def test_weapon_damage_scales_real_damage_only(self) -> None:
+        got = self.table(tables.MAVERICK_DAMAGE[names.OWL], weapon_scale={
+            names.LIGHTNING_WEB: 2.0, names.FROST_TOWER: 2.0, "Nova Strike": 0.5, "X-Buster": 2.5})
+        self.assertEqual(got[2 * 0x01 + 1], 3)              # still bounces off, untouched
+        self.assertEqual((got[2 * 0x02 + 1], got[2 * 0x0B + 1]), (8, 10))
+        self.assertEqual(got[2 * 0x16 + 1], 0x7F)
+        self.assertEqual((got[0x00 * 2 + 1], got[2 * 0x12 + 1]), (3, 0))
+        self.assertEqual(got[2 * 0x20 + 1], 1)              # not one of the rolled weapons
+
+    def test_damage_never_reaches_zero_or_an_instant_kill(self) -> None:
+        self.assertEqual((disc.scale_damage(1, 0.25), disc.scale_damage(100, 2.5)), (1, 0x7E))
+
+    def test_weaknesses_move_plain_and_charged_together_and_only_on_mavericks(self) -> None:
+        swap = {stage: [1, 0, 2, 3, 4, 5, 6, 7] for stage in names.STAGES}
+        got = self.table(tables.MAVERICK_DAMAGE[names.BEAST], weaknesses=swap)
+        self.assertEqual(got[2 * 0x01:2 * 0x01 + 4], bytes([0, 4, 0xFF, 3]))
+        self.assertEqual((got[2 * 0x0A + 1], got[2 * 0x0B + 1]), (5, 1))
+        changed = [a for _l, a, _d in disc.damage_edits(seed(weaknesses=swap), reader(make_exe()))]
+        self.assertEqual(sorted(changed), sorted(tables.MAVERICK_DAMAGE.values()))
+
+    def test_boss_tables(self) -> None:
+        got = disc.option_tables(seed(boss_life={names.SPIDER: 77}, boss_attack={names.SPIDER: 1.5}))
+        self.assertEqual((got[43], got[80 + 43]), (77, 48))
+        self.assertEqual(sum(1 for b in got if b), 2)
+
+    def test_boss_life_refuses_an_unexpected_program(self) -> None:
+        with self.assertRaises(ValueError):
+            disc.value_edits(seed(boss_life={names.SPIDER: 77}), reader(bytes(disc.EXE_SIZE)))
 
     def test_ap_block(self) -> None:
         block = disc.ap_block(seed())
@@ -97,6 +164,41 @@ class TestEdits(unittest.TestCase):
 
     def test_identity_depends_on_seed_and_slot(self) -> None:
         self.assertEqual(len({disc.seed_identity(*a) for a in (("A", 1), ("A", 2), ("B", 1), ("A1", 1))}), 4)
+
+
+class TestPalettes(unittest.TestCase):
+    def test_the_table_the_hook_reads(self) -> None:
+        pairs = palettes.recolor_pairs({"zero": "emerald"})
+        self.assertEqual(list(pairs), [0x4D])
+        table = disc.recolor_table(pairs)
+        self.assertEqual((len(table), table[:4]), (disc.RECOLOR_LEN, bytes([0x4D, 0, 8, 0])))
+        self.assertEqual(table[4:6], bytes([8, 0]))             # entry 4, the first red one
+        self.assertEqual(table[4 + 8 * 4:4 + 8 * 4 + 2], b"\0\0")       # then the end
+
+    def test_faces_and_hair_are_never_repainted(self) -> None:
+        for name, target in palettes.TARGETS.items():
+            for palette in target.palettes:
+                self.assertEqual(len(palette.stock), 16)
+                self.assertFalse(set(palette.repaint) & {0, 1, 2, 3}, name)
+        self.assertFalse(set(palettes.TARGETS["zero"].palettes[0].repaint) & {12, 13, 14, 15})
+
+    def test_vanilla_changes_nothing(self) -> None:
+        self.assertEqual(palettes.recolor_pairs({"x": "vanilla", "ultimate": "vanilla"}), {})
+
+    def test_shading_survives(self) -> None:
+        stock = palettes.TARGETS["x"].palettes[0].stock[12:16]
+        for preset in palettes.PRESETS:
+            light = [sum(palettes._to_rgb(palettes.repaint(c, preset))) for c in stock]
+            self.assertEqual(light, sorted(light, reverse=True), preset)
+
+    def test_host_yaml_wins_only_with_a_real_colour(self) -> None:
+        seed = {"x": "gold", "ultimate": "vanilla"}
+        settle = palettes.settle
+        self.assertEqual(settle(seed, {"x": "unset", "ultimate": "vanilla"}, "P"), seed)
+        self.assertEqual(settle(seed, {"x": "vanilla"}, "P")["x"], "gold")
+        self.assertEqual(settle(seed, {"x": " Teal "}, "P")["x"], "teal")
+        self.assertIn(settle(seed, {"ultimate": "random"}, "P")["ultimate"], palettes.PRESETS)
+        self.assertEqual(settle(seed, {"zero": "teal"}, "P"), seed)     # not on an X seed
 
 
 class TestImage(unittest.TestCase):
@@ -146,7 +248,7 @@ class TestImage(unittest.TestCase):
                 self.assertEqual(checksum(patched, lba), stored_checksum(patched, lba), lba)
                 parity = patched[lba * disc.SECTOR_RAW + 0x81C:(lba + 1) * disc.SECTOR_RAW]
                 self.assertTrue(any(parity[:172]) and any(parity[172:]), lba)
-            for _label, addr, data in disc.build_edits(seed()):
+            for _label, addr, data in disc.build_edits(seed(), reader(self.exe)):
                 for i, value in enumerate(data):
                     self.assertEqual(patched[disc.disc_offset(EXE_LBA, addr + i)], value)
             with open(target, "rb") as f, self.assertRaisesRegex(disc.WrongImage, "already patched"):
@@ -168,7 +270,8 @@ class TestImage(unittest.TestCase):
             made.seed = seed()
             made.write()
             import Patch
-            with patch.object(Rom, "base_image_path", return_value=source):
+            with patch.object(Rom, "base_image_path", return_value=source), \
+                    patch.object(Rom, "host_palettes", return_value={}):
                 meta, result = Patch.create_rom_file(path)
             self.assertEqual((meta["player"], result), (1, path[:-5] + ".cue"))
             with open(result) as cue:

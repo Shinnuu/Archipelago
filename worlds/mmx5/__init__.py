@@ -219,9 +219,9 @@ class MMX5World(World):
         if name in item_table:
             data = item_table[name]
             classification = data.classification
-            # Launcher parts carry completion under the launch goal.
+            # Launcher parts carry completion wherever they lock the launches.
             if name in (names.ENIGMA_PART, names.SHUTTLE_PART) \
-                    and self.options.goal == "launch":
+                    and self.options.goal.locks_launches:
                 classification = ItemClassification.progression
             return MMX5Item(name, classification, data.code, self.player)
         data = event_table[name]
@@ -389,12 +389,12 @@ class MMX5World(World):
         endgame_needs = set(item_groups["Weapons"])
         if self.options.stage_unlocks:
             endgame_needs |= set(names.ACCESS_ITEMS)
-        # Under the launch goal the disc refuses to launch until all 8 parts
+        # Under the launch goals the disc refuses to launch until all 8 parts
         # are in hand (Rom.LAUNCH_LOCK), and nothing but a launch opens the
         # endgame - so the parts gate it too. Without this, fill could put
         # another player's progression behind parts it does not know are needed.
         launcher_needs = ({names.ENIGMA_PART: 4, names.SHUTTLE_PART: 4}
-                          if self.options.goal == "launch" else {})
+                          if self.options.goal.locks_launches else {})
         self.multiworld.get_entrance("Stage Select -> Sigma Stages", self.player).access_rule = \
             lambda state: state.has_all(endgame_needs, self.player) \
                 and state.has_all_counts(launcher_needs, self.player)
@@ -518,9 +518,10 @@ class MMX5World(World):
                 lambda state: state.has(names.ENIGMA_PART, self.player, 4) \
                     and state.has(names.SHUTTLE_PART, self.player, 4)
         else:
-            # sigma and all_mavericks both complete on the VICTORY event, which
-            # sits behind the all-8-weapons entrance rule above. all_mavericks
-            # needs no extra rule: every Maverick is reachable from the start
+            # The Sigma goals complete on the VICTORY event, which sits behind
+            # the all-8-weapons entrance rule above - and behind all 8 launcher
+            # parts under mavericks_launch_sigma. Needing 8 kills adds no rule:
+            # every Maverick is reachable from the start
             # and killable with no items, so "defeat all 8" is satisfiable
             # wherever VICTORY is. The difference between the two goals is
             # in-game timing, which logic does not model - the client holds the

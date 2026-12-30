@@ -1,5 +1,22 @@
 # Mega Man X5 apworld changelog
 
+## 0.7.6 — 2026-12-30
+
+**New goal: `mavericks_launch_sigma`.** Defeat all 8 Mavericks and collect all
+8 Enigma/Shuttle Parts, launch, then defeat Sigma. The `launch` goal ends the
+seed at the launch; this one carries on to the end of the game. Both launches
+are locked until you have every part and every Maverick is down, and each time
+you return to stage select the client tells you what is still missing.
+
+`launch_odds` works the same as before, and the default is still the one to
+use: with every part in hand the launch is certain. If you set it to `vanilla`,
+this goal cannot be lost to bad luck, because even a failed Shuttle opens Zero
+Space.
+
+Seeds you have already started are unaffected. To play the new goal, generate a
+new seed with this version, patch its own disc, and run the client from this
+version too: an older client does not know the goal and would never complete it.
+
 ## 0.7.5 — 2026-12-29
 
 **Fixed: the shuttle could succeed without its parts.** The Enigma and the

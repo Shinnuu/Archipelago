@@ -232,8 +232,9 @@ SHUTTLE_CERTAIN: tuple[tuple[int, bytes, str], ...] = (
     (0x800FA060, bytes(4), "shuttle overlay"),    # was move $s0, $zero
 )
 
-# ---- Launch goal: no launch before every part is in hand --------------------
-# There are two launches per game and no third, so under this goal one that
+# ---- Launch goals: no launch before every part is in hand -------------------
+# For `launch` and `mavericks_launch_sigma` (Goal.locks_launches).
+# There are two launches per game and no third, so under these goals one that
 # fires early can cost the seed. The game starts them in three places besides
 # the menu, all keyed on kills rather than parts:
 #   results 0x800EFDF8  ori $t2,$t2,2  all four Enigma holders down
@@ -245,12 +246,13 @@ SHUTTLE_CERTAIN: tuple[tuple[int, bytes, str], ...] = (
 # The fourth edit is that menu's own yes/no prompt. "Yes" was
 # `0x800D1C31 == 0`; it now also needs the score modifier 0x800D1CCA to be
 # positive, and otherwise takes the "no" path back to stage select. The client
-# holds that byte at 0 until all 8 parts are in hand. The block is reordered
+# holds that byte at 0 until all 8 parts are in hand (and all 8 Mavericks are
+# down, for the goal that asks for them). The block is reordered
 # within its own twelve words, so it needs no free space.
 #
-# ONLY the launch goal gets these. The other goals need the launches: a failed
-# shuttle is one of the ways the endgame opens. The world's logic matches - the
-# Sigma Stages entrance needs all 8 parts under this goal.
+# ONLY those goals get these. The others need the launches: a failed shuttle is
+# one of the ways the endgame opens. The world's logic matches - the Sigma
+# Stages entrance needs all 8 parts wherever this lock is on the disc.
 LAUNCH_PROMPT_ADDR = 0x800F1744
 LAUNCH_LOCK: tuple[tuple[int, bytes, str], ...] = (
     (0x800EFDF8, bytes(4), "results overlay"),
@@ -587,7 +589,7 @@ def patch_rom(world: "MMX5World", patch: MMX5ProcedurePatch) -> None:
             seed_edits.append({"addr": addr, "hex": payload.hex(),
                                "region": region})
 
-    if world.options.goal == "launch":
+    if world.options.goal.locks_launches:
         for addr, payload, region in LAUNCH_LOCK:
             seed_edits.append({"addr": addr, "hex": payload.hex(),
                                "region": region})

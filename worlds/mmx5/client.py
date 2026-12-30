@@ -369,6 +369,13 @@ GOAL_LAUNCH = 1
 # 0x1C4D, not 0x1C4C, so received items never advance that ladder; only real
 # kills do. See overlay-findings 10.
 GOAL_ALL_MAVERICKS = 2
+# All 8 Mavericks and all 8 parts, launch, THEN Sigma. Launching is implied: the
+# disc lock means nothing else can open the endgame.
+GOAL_MAVERICKS_LAUNCH_SIGMA = 3
+# Goals that need all 8 kills, and goals that lock both launches until all 8
+# parts are in hand (options.Goal.locks_launches).
+KILL_GOALS = frozenset({GOAL_ALL_MAVERICKS, GOAL_MAVERICKS_LAUNCH_SIGMA})
+LAUNCH_LOCK_GOALS = frozenset({GOAL_LAUNCH, GOAL_MAVERICKS_LAUNCH_SIGMA})
 
 # launch_odds option. `vanilla` puts the game's own roll back (the disc keeps
 # its vanilla `andi` at 0x800FA0D4) and the client writes a SCORE in the band
@@ -384,7 +391,8 @@ LAUNCH_SCORE_12 = 0x20    # 12.5%
 LAUNCH_SCORE_37 = 0x30    # 37.5%
 LAUNCH_SCORE_75 = 0x45    # 75%
 # Goals that end on the post-Sigma ending modes rather than the launch flag.
-ENDING_GOALS = frozenset({GOAL_SIGMA, GOAL_ALL_MAVERICKS})
+ENDING_GOALS = frozenset({GOAL_SIGMA, GOAL_ALL_MAVERICKS,
+                          GOAL_MAVERICKS_LAUNCH_SIGMA})
 
 # Sigma victory detection (live-captured 2026-08-01, five RAM dumps bracketing
 # a real Sigma kill; see mmx5-ram-notes.md "Endgame / Zero Space").
@@ -1417,7 +1425,15 @@ class MMX5Client(BizHawkClient):
                             + ", ".join(sorted(
                                 n.removesuffix(" Access Codes") for n in unlocked)))
 
-    async def _hub_status_report(self, ctx, mode: bytes) -> None:
+    @staticmethod
+    def _parts_held(ctx) -> tuple[int, int]:
+        """(Enigma Parts, Shuttle Parts) received so far."""
+        held = [ctx.item_names.lookup_in_game(item.item)
+                for item in ctx.items_received]
+        return held.count(names.ENIGMA_PART), held.count(names.SHUTTLE_PART)
+
+    async def _hub_status_report(self, ctx, mode: bytes,
+                                 kills: int | None = None) -> None:
         """One status line each time the player comes back to the hub.
 
         Launcher parts have no in-game display of ANY kind: they are AP-only
@@ -1457,15 +1473,25 @@ class MMX5Client(BizHawkClient):
 
         # The launch prompt closes without explanation while it is locked, so
         # this is where the player finds out why.
-        if (ctx.slot_data or {}).get("goal", GOAL_SIGMA) == GOAL_LAUNCH \
-                and not self.victory_sent:
-            if all(held.count(part) >= item_table[part].count
+        goal = (ctx.slot_data or {}).get("goal", GOAL_SIGMA)
+        if goal in LAUNCH_LOCK_GOALS and not self.victory_sent:
+            needs = []
+            if any(held.count(part) < item_table[part].count
                    for part in (names.ENIGMA_PART, names.SHUTTLE_PART)):
+                needs.append("all 8 parts in hand")
+            # `kills` is None when no save is resident to count them from.
+            if goal in KILL_GOALS and kills is not None and kills < 8:
+                needs.append(f"all 8 Mavericks down ({kills}/8)")
+            if needs:
+                logger.info("MMX5: do not launch yet - this goal needs %s first",
+                            " and ".join(needs))
+            elif goal == GOAL_LAUNCH:
                 logger.info("MMX5: all 8 parts are in hand - launch from the "
                             "Enigma/Shuttle screen to finish")
-            else:
-                logger.info("MMX5: do not launch yet - the launch goal needs "
-                            "all 8 parts in hand first")
+            elif kills is not None:
+                logger.info("MMX5: all 8 parts are in hand and all 8 Mavericks "
+                            "are down - launch from the Enigma/Shuttle screen "
+                            "if you have not yet, then defeat Sigma")
 
         # Only when the option is on: with stage_unlocks off every stage is
         # open from the start and a tally would be noise. The set is the same
@@ -1795,16 +1821,28 @@ class MMX5Client(BizHawkClient):
                     and ending_goal in ENDING_GOALS \
                     and self.ap_patched is not False \
                     and mode[0] in ENDING_MODES:
-                # all_mavericks additionally requires the full set of kills.
-                # The count comes from play (self.mavericks_defeated), never
-                # from a read taken here - the save struct is not sane during
-                # the ending.
-                if ending_goal == GOAL_ALL_MAVERICKS and self.mavericks_defeated < 8:
+                # Some goals additionally require the full set of kills. The
+                # count comes from play (self.mavericks_defeated), never from a
+                # read taken here - the save struct is not sane during the
+                # ending. The parts come from the server, so they are readable
+                # at any time; if a reconnect has not resent them yet, the next
+                # poll of the credits looks again.
+                parts = self._parts_held(ctx)
+                if ending_goal == GOAL_MAVERICKS_LAUNCH_SIGMA and min(parts) < 4:
+                    if not self.short_ending_warned:
+                        self.short_ending_warned = True
+                        logger.warning(
+                            f"MMX5: ending reached with {parts[0]}/4 Enigma and "
+                            f"{parts[1]}/4 Shuttle Parts - the goal is NOT "
+                            f"complete. This seed's own disc cannot launch "
+                            f"without all 8, so check that it was patched from "
+                            f"this seed's .apmmx5.")
+                elif ending_goal in KILL_GOALS and self.mavericks_defeated < 8:
                     if not self.short_ending_warned:
                         self.short_ending_warned = True
                         logger.warning(
                             f"MMX5: ending reached with only {self.mavericks_defeated}/8 "
-                            f"Mavericks defeated - the all_mavericks goal is NOT complete. "
+                            f"Mavericks defeated - the goal is NOT complete. "
                             f"Vanilla can open the endgame at 6 kills; this seed's goal "
                             f"needs all 8.")
                 else:
@@ -2210,7 +2248,9 @@ class MMX5Client(BizHawkClient):
             # the server's item list, so the struct's residency has no
             # bearing on whether the numbers are right. The stamp gate
             # above already holds a save belonging to another seed. ----
-            await self._hub_status_report(ctx, mode)
+            await self._hub_status_report(
+                ctx, mode,
+                bin(save[OFF_WEAPONS]).count("1") if save_sane else None)
 
             # ---- Live weapon mirror, and handing cleared stages their
             # capsules back. Both are conveniences layered on state that is
@@ -2642,7 +2682,7 @@ class MMX5Client(BizHawkClient):
                             # change, i.e. an actual new portal.
                             self.rush_sent = True
 
-            # ---- all_mavericks: hold the endgame shut until 8 kills --------
+            # ---- Kill goals: hold the endgame shut until 8 kills -----------
             # The colony resolution writes ACT = ENDGAME_ACT, which is what
             # opens Zero Space. Under this goal that must not happen early, or
             # a player reaches Sigma short of the full set, kills him, and the
@@ -2651,7 +2691,12 @@ class MMX5Client(BizHawkClient):
             #
             # Client-side on purpose: the disc shuttle-era edit turned out to
             # gate only the story announcement, not access. This gates access.
-            if save_sane and (ctx.slot_data or {}).get("goal", GOAL_SIGMA) == GOAL_ALL_MAVERICKS:
+            #
+            # Kills only, never the launcher parts, though one of these goals
+            # needs those too: ACT is also the Zero Space progress counter, and
+            # the item list is briefly empty after a reconnect. Withholding on
+            # it would throw away progress. The disc lock covers the parts.
+            if save_sane and (ctx.slot_data or {}).get("goal", GOAL_SIGMA) in KILL_GOALS:
                 act_now = save[OFF_INTRO]
                 kills_for_act = bin(save[OFF_WEAPONS]).count("1")
                 if act_now < ENDGAME_ACT and act_now != TRAINING_ACT:
@@ -2865,9 +2910,7 @@ class MMX5Client(BizHawkClient):
             # the countdown (design answer 5), and detect launch-goal victory
             # (0x1CCB bit7). Pinning runs every cycle. ----
             if self.ap_patched and save_sane:
-                lookup = ctx.item_names.lookup_in_game
-                enigma = sum(1 for i in ctx.items_received if lookup(i.item) == names.ENIGMA_PART)
-                shuttle = sum(1 for i in ctx.items_received if lookup(i.item) == names.SHUTTLE_PART)
+                enigma, shuttle = self._parts_held(ctx)
                 goal = (ctx.slot_data or {}).get("goal", 0)
                 vanilla_odds = ((ctx.slot_data or {}).get("launch_odds", 0)
                                 == LAUNCH_ODDS_VANILLA)
@@ -2878,12 +2921,12 @@ class MMX5Client(BizHawkClient):
                 # used, however many Mavericks are down.
                 launch_flags = save[OFF_LAUNCH_FLAGS]
                 shuttle_next = bool(launch_flags & LAUNCH_ENIGMA_FIRED)
-                if goal == GOAL_ALL_MAVERICKS and kills_now < 8:
+                if goal in KILL_GOALS and kills_now < 8:
                     # A successful launch resolves the colony on its own, and
                     # the Enigma is offered from 2 kills, so it would open the
                     # endgame ahead of the goal.
                     want_mod = 0
-                elif goal == GOAL_LAUNCH and not have_all:
+                elif goal in LAUNCH_LOCK_GOALS and not have_all:
                     # Nothing launches until every part is in hand, whatever
                     # the odds. On a current disc this 0 also locks the launch
                     # prompt (Rom.LAUNCH_LOCK).

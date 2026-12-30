@@ -762,6 +762,28 @@ class TestHubStatusReport(unittest.IsolatedAsyncioTestCase):
                                 ctx(4, 3, mmx5_client.GOAL_SIGMA))
         self.assertNotIn("launch yet", other)
 
+    async def test_the_combined_goal_names_what_is_missing(self) -> None:
+        async def line(enigma: int, shuttle: int, kills: int) -> str:
+            ctx = self._ctx(enigma=enigma, shuttle=shuttle)
+            ctx.slot_data["goal"] = mmx5_client.GOAL_MAVERICKS_LAUNCH_SIGMA
+            with self.assertLogs("Client", level="INFO") as captured:
+                await run_watcher(make_save(max_hp=0x20, weapons=kills),
+                                  mode=mmx5_client.HUB_MODE,
+                                  client=self._client(), ctx=ctx)
+            return "\n".join(captured.output)
+        both = await line(4, 3, 0x7F)
+        self.assertIn("all 8 parts in hand", both)
+        self.assertIn("all 8 Mavericks down (7/8)", both)
+        parts_only = await line(3, 4, 0xFF)
+        self.assertIn("all 8 parts in hand", parts_only)
+        self.assertNotIn("Mavericks down", parts_only)
+        kills_only = await line(4, 4, 0x7F)
+        self.assertNotIn("parts in hand", kills_only)
+        self.assertIn("all 8 Mavericks down (7/8)", kills_only)
+        ready = await line(4, 4, 0xFF)
+        self.assertNotIn("do not launch", ready)
+        self.assertIn("then defeat Sigma", ready)
+
     async def test_the_tally_says_so_when_nothing_is_open_yet(self) -> None:
         log = await self._hub(self._client(), self._ctx(stage_unlocks=1))
         self.assertIn("stages unlocked (0/8): none yet", log)
@@ -924,6 +946,81 @@ class TestAllMavericksGoal(unittest.IsolatedAsyncioTestCase):
                          "stale 0xFF in the weapons byte completed the goal")
 
 
+class TestMavericksLaunchSigmaGoal(unittest.IsolatedAsyncioTestCase):
+    """All 8 Mavericks, all 8 parts, launch, then Sigma. Asked for after a
+    player finished `launch` and the seed ended at the launch, releasing their
+    game with Zero Space and Sigma still to play."""
+
+    HUB = mmx5_client.HUB_MODE
+
+    @staticmethod
+    def ctx_for(enigma: int, shuttle: int, odds: int = 0) -> FakeContext:
+        ctx = FakeContext()
+        ctx.slot_data = {"goal": mmx5_client.GOAL_MAVERICKS_LAUNCH_SIGMA,
+                         "boss_difficulty": 1, "launch_odds": odds}
+        parts = [names.ENIGMA_PART] * enigma + [names.SHUTTLE_PART] * shuttle
+        ctx.items_received = [SimpleNamespace(item=i) for i in range(len(parts))]
+        ctx.item_names = SimpleNamespace(lookup_in_game=lambda code: parts[code])
+        return ctx
+
+    @staticmethod
+    def goals_sent(ctx: FakeContext) -> int:
+        return sum(m.get("cmd") == "StatusUpdate"
+                   and m.get("status") == ClientStatus.CLIENT_GOAL
+                   for m in ctx.sent_msgs)
+
+    @staticmethod
+    def save(kills: int = 0xFF, flags: int = 0, act: int = 2) -> bytes:
+        made = bytearray(make_save(max_hp=0x20, intro=act, weapons=kills))
+        made[mmx5_client.OFF_LAUNCH_FLAGS] = flags
+        return bytes(made)
+
+    async def test_the_launch_does_not_end_the_seed_and_sigma_does(self) -> None:
+        for odds, flags in ((0, 0x81), (0, 0x90),
+                            (mmx5_client.LAUNCH_ODDS_VANILLA, 0x10)):
+            with self.subTest(odds=odds, flags=flags):
+                client, ctx = MMX5Client(), self.ctx_for(4, 4, odds)
+                await run_watcher(self.save(), client=client, ctx=ctx)
+                launched = self.save(flags=flags, act=mmx5_client.ENDGAME_ACT)
+                await run_watcher(launched, mode=self.HUB, client=client, ctx=ctx)
+                await run_watcher(launched, client=client, ctx=ctx)
+                self.assertEqual(self.goals_sent(ctx), 0,
+                                 "the seed ended at the launch")
+                for _poll in range(3):
+                    await run_watcher(make_save(max_hp=0x00), mode=0x10,
+                                      client=client, ctx=ctx)
+                self.assertEqual(self.goals_sent(ctx), 1)
+
+    async def test_sigma_is_not_enough_without_the_rest(self) -> None:
+        for enigma, shuttle, kills in ((4, 3, 0xFF), (3, 4, 0xFF), (0, 0, 0xFF),
+                                       (4, 4, 0x7F)):
+            with self.subTest(enigma=enigma, shuttle=shuttle, kills=kills):
+                client, ctx = MMX5Client(), self.ctx_for(enigma, shuttle)
+                await run_watcher(self.save(kills), client=client, ctx=ctx)
+                await run_watcher(make_save(max_hp=0x00), mode=0x10,
+                                  client=client, ctx=ctx)
+                self.assertEqual(self.goals_sent(ctx), 0)
+
+    async def test_parts_resent_during_the_credits_still_count(self) -> None:
+        # A reconnect empties the item list until the server resends it.
+        client, ctx = MMX5Client(), self.ctx_for(4, 4)
+        await run_watcher(self.save(), client=client, ctx=ctx)
+        held, ctx.items_received = ctx.items_received, []
+        await run_watcher(make_save(max_hp=0x00), mode=0x10, client=client, ctx=ctx)
+        self.assertEqual(self.goals_sent(ctx), 0)
+        ctx.items_received = held
+        await run_watcher(make_save(max_hp=0x00), mode=0x11, client=client, ctx=ctx)
+        self.assertEqual(self.goals_sent(ctx), 1)
+
+    async def test_a_reconnect_never_rewinds_zero_space(self) -> None:
+        # ACT is the Zero Space progress counter as well as its gate, so an
+        # empty item list must not make the client withhold it.
+        addr = mmx5_client.SAVE_BASE + mmx5_client.OFF_INTRO
+        client, ctx = MMX5Client(), self.ctx_for(0, 0)
+        await run_watcher(self.save(flags=0x81, act=7), client=client, ctx=ctx)
+        self.assertEqual([w for w in ctx.writes if w[0] == addr], [])
+
+
 class TestAllMavericksEndgameGate(unittest.IsolatedAsyncioTestCase):
     """Two independent doors open the endgame early, and each needs its own
     fix. The disc edit moves the shuttle era from 6 kills to 8. This covers the
@@ -1055,10 +1152,12 @@ class TestGoalDiscEdits(unittest.TestCase):
         from ..options import Goal, LaunchOdds
         lock = {(a, p.hex(), r) for a, p, r in Rom.LAUNCH_LOCK}
         self.assertEqual(len(lock), 4)
-        for odds in (LaunchOdds.option_deterministic, LaunchOdds.option_vanilla):
-            self.assertEqual(
-                self.rows(goal=Goal.option_launch, launch_odds=odds)
-                - self.rows(launch_odds=odds), lock)
+        for goal in (Goal.option_launch, Goal.option_mavericks_launch_sigma):
+            for odds in (LaunchOdds.option_deterministic,
+                         LaunchOdds.option_vanilla):
+                with self.subTest(goal=goal, odds=odds):
+                    self.assertEqual(self.rows(goal=goal, launch_odds=odds)
+                                     - self.rows(launch_odds=odds), lock)
 
     def test_every_launch_edit_maps_to_its_own_sector(self) -> None:
         # Three cutscene modules share one RAM base, so a wrong region name
@@ -1167,16 +1266,25 @@ class TestLaunchOdds(unittest.IsolatedAsyncioTestCase):
     async def test_the_launch_goal_gives_no_score_before_all_eight(self) -> None:
         # On a current disc this 0 is also what keeps the prompt locked, so it
         # has to hold for both odds and both launchers.
-        goal = mmx5_client.GOAL_LAUNCH
+        for goal in sorted(mmx5_client.LAUNCH_LOCK_GOALS):
+            for odds in (0, mmx5_client.LAUNCH_ODDS_VANILLA):
+                for flags in (0x00, 0x01):
+                    for enigma, shuttle in ((0, 0), (4, 0), (0, 4), (4, 3), (3, 4)):
+                        with self.subTest(goal=goal, odds=odds, flags=flags,
+                                          enigma=enigma, shuttle=shuttle):
+                            self.assertEqual(await self.score_for(
+                                goal, odds, 0xFF, enigma, shuttle, flags), 0)
+                    self.assertGreater(await self.score_for(
+                        goal, odds, 0xFF, 4, 4, flags), 0)
+
+    async def test_only_the_combined_goal_also_waits_for_the_kills(self) -> None:
         for odds in (0, mmx5_client.LAUNCH_ODDS_VANILLA):
             for flags in (0x00, 0x01):
-                for enigma, shuttle in ((0, 0), (4, 0), (0, 4), (4, 3), (3, 4)):
-                    with self.subTest(odds=odds, flags=flags, enigma=enigma,
-                                      shuttle=shuttle):
-                        self.assertEqual(await self.score_for(
-                            goal, odds, 0xFF, enigma, shuttle, flags), 0)
+                self.assertEqual(await self.score_for(
+                    mmx5_client.GOAL_MAVERICKS_LAUNCH_SIGMA, odds, 0x7F, 4, 4,
+                    flags), 0)
                 self.assertGreater(await self.score_for(
-                    goal, odds, 0xFF, 4, 4, flags), 0)
+                    mmx5_client.GOAL_LAUNCH, odds, 0x00, 4, 4, flags), 0)
 
     async def test_the_shuttles_own_accumulators_are_pinned(self) -> None:
         # The bug behind the 2026-12 report: the shuttle sums 0x1CC6..C9, the
@@ -1345,6 +1453,19 @@ class TestGoalOptionWiring(unittest.TestCase):
         self.assertEqual(mmx5_client.GOAL_SIGMA, Goal.option_sigma)
         self.assertEqual(mmx5_client.GOAL_LAUNCH, Goal.option_launch)
         self.assertEqual(mmx5_client.GOAL_ALL_MAVERICKS, Goal.option_all_mavericks)
+        self.assertEqual(mmx5_client.GOAL_MAVERICKS_LAUNCH_SIGMA,
+                         Goal.option_mavericks_launch_sigma)
+
+    def test_both_sides_agree_on_which_goals_lock_the_launches(self) -> None:
+        # The disc locks by the option, the client unlocks by its own set. A
+        # goal in only one of them could never launch, or never be locked.
+        from ..options import Goal
+        locked = {value for value in Goal.options.values()
+                  if Goal(value).locks_launches}
+        self.assertEqual(locked, set(mmx5_client.LAUNCH_LOCK_GOALS))
+        # Every goal must end somewhere.
+        self.assertEqual(set(Goal.options.values()),
+                         set(mmx5_client.ENDING_GOALS) | {mmx5_client.GOAL_LAUNCH})
 
 
 if __name__ == "__main__":

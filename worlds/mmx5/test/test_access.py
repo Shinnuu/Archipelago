@@ -64,6 +64,34 @@ class TestLaunchGoal(MMX5TestBase):
                                  f"the endgame opened one {part} short")
 
 
+class TestMavericksLaunchSigma(TestLaunchGoal):
+    """Same parts and the same shut endgame as `launch`, whose tests it
+    inherits, and then Sigma on top."""
+    options = {"goal": "mavericks_launch_sigma"}
+
+    def test_launcher_parts_are_progression(self) -> None:
+        # VICTORY is held back too: it is an event item, and collecting it
+        # directly would skip the entrance the parts are guarding.
+        for part in (names.ENIGMA_PART, names.SHUTTLE_PART):
+            self.assertTrue(self.get_item_by_name(part).advancement)
+        self.collect_all_but([names.ENIGMA_PART, names.VICTORY])
+        self.assertBeatable(False)
+        self.collect_by_name(names.ENIGMA_PART)
+        self.assertBeatable(True)
+
+    def test_completion_needs_the_weapons_and_the_parts(self) -> None:
+        from ..items import item_groups
+        self.collect_by_name([names.ENIGMA_PART, names.SHUTTLE_PART])
+        self.assertBeatable(False)      # the launch alone is not the goal
+        self.collect_by_name(sorted(item_groups["Weapons"]))
+        self.assertBeatable(True)
+
+    def test_the_weapons_alone_are_not_enough(self) -> None:
+        from ..items import item_groups
+        self.collect_by_name(sorted(item_groups["Weapons"]))
+        self.assertBeatable(False)
+
+
 class TestOtherGoalsDoNotNeedParts(MMX5TestBase):
     options = {"goal": "all_mavericks"}
 

@@ -84,12 +84,26 @@ class Goal(Choice):
     can fire until every part is in hand: the game no longer launches by itself,
     and choosing "yes" early just closes the prompt. Zero Space stays shut until
     you launch. This changes the disc, so patch from this seed's own file.
+
+    mavericks_launch_sigma: all of it, in order. Defeat all 8 Mavericks and
+    collect all 8 Enigma/Shuttle Parts, launch, then reach and defeat Sigma.
+    Launches are locked the same way until both are done, and the seed ends at
+    Sigma rather than at the launch. This changes the disc too.
     """
     display_name = "Goal"
     option_sigma = 0
     option_launch = 1
     option_all_mavericks = 2
+    option_mavericks_launch_sigma = 3
     default = 2
+
+    @property
+    def locks_launches(self) -> bool:
+        """Goals that hold both launches until every part is in hand. The disc
+        lock, the parts' classification and the endgame's logic all key on this
+        one answer; client.LAUNCH_LOCK_GOALS is its copy on the client side."""
+        return self.value in (self.option_launch,
+                              self.option_mavericks_launch_sigma)
 
 
 class BossDifficulty(Choice):
@@ -139,8 +153,9 @@ class LaunchOdds(Choice):
     """Whether a launch is a sure thing or a gamble.
 
     deterministic: a launch succeeds exactly when you hold all 4 of that
-    launcher's parts, and fails otherwise. No dice. The default. Under the
-    `launch` goal you need all 8 before either will fire.
+    launcher's parts, and fails otherwise. No dice. The default, and the one to
+    use with any goal unless you want the gamble. Under the `launch` and
+    `mavericks_launch_sigma` goals you need all 8 before either will fire.
 
     vanilla: restores the original game's gamble - more parts means better
     odds, but never certainty. Mega Man X5 rolls against a score derived from
@@ -156,6 +171,9 @@ class LaunchOdds(Choice):
     will fire, they are 12.5% and 75%. Fail both and the colony falls with no
     third chance. This combination is allowed on purpose, but it is a real
     gamble with your whole run, not a difficulty slider.
+
+    `mavericks_launch_sigma` cannot be lost this way: once you can launch, even
+    a failed Shuttle opens Zero Space.
 
     Under the `all_mavericks` goal no launch can succeed before all 8 Mavericks
     are down, whatever this is set to - otherwise an early success would open

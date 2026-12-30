@@ -52,7 +52,9 @@ class StageUnlocks(Toggle):
 
     A locked stage's portrait is greyed out on the stage select, and confirming
     it only makes a sound. Portraits of beaten Mavericks are no longer greyed on
-    these seeds, so grey always means locked.
+    these seeds, so grey means locked. Codes that arrive while you are looking at
+    the stage select open the stage at once, but its portrait keeps its old
+    colour until the screen is next loaded.
 
     This adds seven items. As X the base game has too few locations to hold them,
     so Rematch Checks is switched on automatically if both it and Pickupsanity

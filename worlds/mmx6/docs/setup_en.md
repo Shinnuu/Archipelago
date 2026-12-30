@@ -87,8 +87,8 @@ They are ordinary options, so they go in your YAML with everything else:
 
 Each accepts `vanilla` (leave it alone), `random`, or one of:
 
-> crimson · scarlet · amber · gold · olive · forest · emerald · teal · cyan ·
-> azure · blue · indigo · violet · magenta · rose · silver · black · white
+crimson · scarlet · amber · gold · olive · forest · emerald · teal · cyan ·
+azure · blue · indigo · violet · magenta · rose · silver · black · white
 
 `random` is rolled when the seed is generated, so your colour is decided once
 and does not change under you. It picks from the whole list, so it can land on
@@ -263,12 +263,14 @@ in `host.yaml`) back at your original dump. If you no longer have it, see
 
 **Do I have to re-patch for every seed?** Only if a disc-changing option
 differs. `text_skip`, `skip_intro_videos`, `exit_stage_anytime`,
-`protect_reploids`, `boss_hp_randomization`, `weapon_damage`, `starting_hp`,
-`starting_rank`, `disabled_nightmare_effects`, `nightmare_wall_always_open`,
-`stage_music` and your goal are applied to the image; everything else is
-handled by the client. Two seeds
-with the same values for those produce byte-identical discs, so you can keep
-one patched disc per option combination and reuse it. That is also kinder to
+`protect_reploids`, `parts_in_pool`, `zero_unlock`, `boss_hp_randomization`,
+`weapon_damage`, `starting_hp`, `starting_rank`, `disabled_nightmare_effects`,
+`nightmare_wall_always_open`, `stage_music`, your goal and your colours are
+applied to the image; everything else is handled by the client. Do not guess
+with `parts_in_pool`: on a disc made for the other setting, Parts are either
+handed out twice or do not exist at all. If none of those differ, and none of
+the shuffled ones (`boss_hp_randomization`, `stage_music`) is on, you can keep
+one patched disc and reuse it. That is also kinder to
 your saves: BizHawk keys memory cards **and savestates** to the disc's
 filename, so a reused disc keeps them and a renamed one silently starts with an
 empty card.

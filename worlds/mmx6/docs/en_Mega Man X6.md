@@ -58,17 +58,18 @@ enough for one player, let alone a multiworld. It is there for completeness.
 ## Which options change the disc?
 
 **`text_skip`**, **`skip_intro_videos`**, **`exit_stage_anytime`**,
-**`protect_reploids`**, **`boss_hp_randomization`**, **`weapon_damage`**,
-**`stage_music`**, **`starting_hp`**, **`starting_rank`**,
-**`disabled_nightmare_effects`**, **`nightmare_wall_always_open`** and your
-**goal** are all applied to the disc
+**`protect_reploids`**, **`parts_in_pool`**, **`zero_unlock`**,
+**`boss_hp_randomization`**, **`weapon_damage`**, **`stage_music`**,
+**`starting_hp`**, **`starting_rank`**, **`disabled_nightmare_effects`**,
+**`nightmare_wall_always_open`** and your **goal** are all applied to the disc
 image itself rather than by the client. Patch from the file the seed produced rather than reusing an older
 image, and re-patch whenever you change one of them.
 
-With every disc option off, the patched image differs from your clean dump by
-exactly **three bytes** — the weapon/kill separation described below.
+With every disc option off, only the edits every seed needs are left: the
+weapon/kill separation described below, and the ones that stop the game handing
+out armor pieces, tanks and life on its own.
 
-The first four are **on by default**. The quality-of-life edits are adapted
+The first six are **on by default**. The quality-of-life edits are adapted
 from acediez's **Mega Man X6 Tweaks**, with every site re-verified against both
 supported disc images.
 

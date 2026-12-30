@@ -16,14 +16,24 @@ dialog still plays, exactly as on X5. Nothing is ever taken away: the client
 still only adds. Armor pieces that arrive from the server are announced by
 the next Mission Report, the same way the game announces its own. With
 `parts_in_pool` off, Parts are not items, so Reploids still hand them over
-exactly as in the base game. **Re-patch for this** — it is a disc change and seeds do not need regenerating. A disc
+exactly as in the base game. **Re-patch for this** — it is a disc change. A disc
 patched by an older version keeps working with the new client, which will
 tell you it is one and that the game still grants on it.
+
+**On a seed made before 0.5.0, re-patching covers everything except Parts and
+Zero.** Those two depend on the seed's options, and an older seed's patch file
+does not carry the edits for them. Nothing breaks, but the game keeps handing
+them out as before; for the full change, generate a new seed.
 
 **`zero_unlock` is enforced.** Beating the Zero Nightmare no longer unlocks
 Zero on its own when he is an item; the cutscene still plays, and he becomes
 selectable when his item arrives. That includes the `all_mavericks_high_max_sigma`
-goal, whose route goes through that fight. Disc change, same re-patch.
+goal, whose route goes through that fight. Disc change, for seeds generated
+with this version.
+
+**The setup guide's list of options that change the disc now names
+`parts_in_pool` and `zero_unlock`.** Reusing a disc across seeds is only safe
+when they match.
 
 
 ## 0.4.1 — 2026-09-19

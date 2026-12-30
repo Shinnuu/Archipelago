@@ -12,6 +12,7 @@ RUN must never be reported as a check that passed.
 """
 import mmap
 import os
+import re
 import unittest
 
 from .. import disc
@@ -30,6 +31,43 @@ ALL_GROUPS = sorted(disc.QOL_EDITS)
 
 def _span(where: int, region: str, n: int) -> set[int]:
     return {disc.addr_to_disc(where + i, region) for i in range(n)}
+
+
+class TestThePagesNameEveryDiscOption(unittest.TestCase):
+    """Players reuse a disc on the strength of these two lists. 0.5.0 made
+    `parts_in_pool` and `zero_unlock` disc options, and both lists missed it."""
+    DISC_OPTIONS = sorted(QOL_OPTIONS) + [
+        "boss_hp_randomization", "weapon_damage", "stage_music", "starting_hp",
+        "starting_rank", "disabled_nightmare_effects",
+        "nightmare_wall_always_open"]
+
+    def section(self, page: str, start: str, end: str) -> str:
+        path = os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                            "docs", page)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count(start), 1, page)
+        return text.split(start)[1].split(end)[0]
+
+    def test_both_lists(self) -> None:
+        for page, start, end in (
+                ("setup_en.md", "**Do I have to re-patch for every seed?**",
+                 "**Note `randomize_options`"),
+                ("en_Mega Man X6.md", "## Which options change the disc?",
+                 "With every disc option off")):
+            listed = self.section(page, start, end)
+            for option in self.DISC_OPTIONS:
+                self.assertIn(f"`{option}`", listed, page)
+            self.assertIn("goal", listed, page)
+
+    def test_the_list_here_is_what_the_writer_reads(self) -> None:
+        import inspect
+
+        from .. import Rom
+        source = inspect.getsource(Rom.patch_rom) + inspect.getsource(
+            Rom.nightmare_groups)
+        read = set(re.findall(r"options\.(\w+)", source)) - {"goal"}
+        self.assertEqual(read | set(QOL_OPTIONS), set(self.DISC_OPTIONS))
 
 
 class TestQoLData(unittest.TestCase):

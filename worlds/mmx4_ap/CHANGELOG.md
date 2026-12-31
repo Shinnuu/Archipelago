@@ -1,6 +1,6 @@
 # MMX4 changelog
 
-## 0.2.0 — unreleased
+## 0.2.0 — 2026-12-30
 - Pickupsanity now covers the intro stage's three pickups as well: 39 checks as X, 40 as
   Zero. The intro cannot be replayed, so clearing it sends any you missed.
 - With both charge shots owned, the client and BizHawk say which one is on, and that

@@ -25,15 +25,15 @@ class PickupSanity(Toggle):
     """Freestanding pickups become checks.
 
     Every loose Life Energy, Weapon Energy and 1-UP placed in a stage becomes a
-    location: 36 as X, 37 as Zero, the final stages included. Energy dropped by
+    location: 39 as X, 40 as Zero, the final stages included. Energy dropped by
     enemies is unaffected.
 
     On these seeds a freestanding pickup restores nothing when touched the first
     time; it sends its check. Once that check is recorded it goes back to being
     an ordinary pickup.
 
-    The intro stage's three are left alone, because the intro cannot be
-    replayed.
+    The intro stage cannot be replayed, so clearing it sends any of its three
+    you missed.
     """
     display_name = "Pickupsanity"
 

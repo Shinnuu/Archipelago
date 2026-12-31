@@ -25,7 +25,7 @@ from worlds._bizhawk.client import BizHawkClient
 from . import disc, names
 from .items import item_table
 from .locations import location_table
-from .pickups import PICKUPS
+from .pickups import INTRO_PICKUPS, PICKUPS
 
 if TYPE_CHECKING:
     from worlds._bizhawk.context import BizHawkClientContext
@@ -60,6 +60,9 @@ TRUSTED_STATES = {STATE_STAGE_SELECT, STATE_STAGE, STATE_WEAPON_GET, STATE_AFTER
 STAGE_MEMORIAL_HALL, STAGE_FINAL_1, STAGE_FINAL_2 = 9, 0xB, 0xC
 
 STORY_INTRO_CLEAR = 2
+# The two charge shots. The disc records which are owned, the save which is on.
+BOTH_ARMS = 3
+ARM_NAME = {1: "Stock Charge", 2: "Plasma Shot"}
 STORY_STAGE_SELECT = 3
 STORY_MEMORIAL_HALL = 4
 STORY_SPACE_PORT = 7
@@ -140,7 +143,9 @@ def collected(game: Game) -> set[str]:
     is_x = e[E_CHARACTER] == names.X
 
     if story >= STORY_INTRO_CLEAR:
+        # The intro is only ever played once, so what was missed there comes with it.
         found.add(names.INTRO_CLEAR)
+        found.update(p.location for p in INTRO_PICKUPS)
     for name in names.STAGES:
         if e[E_KILLS] & names.STAGE_BIT[name]:
             found.add(names.boss_location(name))
@@ -153,7 +158,7 @@ def collected(game: Game) -> set[str]:
         if block[disc.OFF_CAPSULE + i]:
             found.add(capsule)
     for pickup in PICKUPS:
-        if pickup.location and block[disc.OFF_PICKUP_RECORD + pickup.index]:
+        if block[disc.OFF_PICKUP_RECORD + pickup.index]:
             found.add(pickup.location)
 
     # Zero reaches the same story step from a video, with no fight.
@@ -276,6 +281,7 @@ class MMX4Client(BizHawkClient):
         # whatever is there on connect: a refill missed is better than one repeated.
         self.filler_cursor: int | None = None
         self.banked_lives = 0
+        self.arm_told: int | None = None        # the arm part last named to the player
         self.kill_pending = False
         # True means "this death is accounted for". Starts True so that attaching
         # to a player who is already dying sends nothing.
@@ -340,7 +346,9 @@ class MMX4Client(BizHawkClient):
 
         if not settled:
             return
-        found = collected(game)
+        # Only what this seed has. A location it lacks can never be checked, and would
+        # pass for new progress for ever, which is what lets held checks go.
+        found = {name for name in collected(game) if location_table[name] in ctx.server_locations}
         checked = {LOCATION_NAME[code] for code in ctx.checked_locations if code in LOCATION_NAME}
         if await self._resolve_held(ctx, found, checked):
             await ctx.check_locations({location_table[name] for name in found - self.held})
@@ -361,6 +369,7 @@ class MMX4Client(BizHawkClient):
             await bizhawk.guarded_write(
                 ctx.bizhawk_ctx, [(at, data, DOMAIN) for at, data in writes], guards)
         await self._filler(ctx, game)
+        await self._name_arm(ctx, game)
 
     def _right_disc(self, ctx: "BizHawkClientContext", game: Game) -> bool:
         if game.block[:len(disc.SIGNATURE)] != disc.SIGNATURE:
@@ -421,6 +430,22 @@ class MMX4Client(BizHawkClient):
             self.held = set()
             await self._store_held(ctx, key)
         return True
+
+    async def _name_arm(self, ctx: "BizHawkClientContext", game: Game) -> None:
+        """With both arm parts owned, Select on the stage select swaps them, and the
+        game shows nowhere which one is on."""
+        if game.block[disc.OFF_ARMS] != BOTH_ARMS:
+            self.arm_told = None
+            return
+        arm = game.engine[E_ARM_TYPE]
+        if arm == self.arm_told or arm not in ARM_NAME:
+            return
+        message = "Charge shot: " + ARM_NAME[arm]
+        if self.arm_told is None:
+            message += " (Select on the stage select changes it)"
+        self.arm_told = arm
+        logger.info("MMX4: %s", message)
+        await bizhawk.display_message(ctx.bizhawk_ctx, message)
 
     async def _store_held(self, ctx: "BizHawkClientContext", key: str) -> None:
         codes = sorted(location_table[name] for name in self.held or ())

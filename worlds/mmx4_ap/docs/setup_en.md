@@ -44,3 +44,5 @@ patch again. The new disc has the same name, so your memory card carries over.
 - **Your disc image is refused**: the message says what is wrong with the file. To choose another one, open
   `host.yaml` from the Launcher, delete the `rom_file` line under `mmx4_ap_options`, save, and open the patch again.
 - **No weapons in the intro stage**: that is intended. They arrive on the stage select.
+- **X has both charge shots**: press Select on the stage select to switch between Stock Charge and Plasma Shot. The
+  client and BizHawk say which one is on.

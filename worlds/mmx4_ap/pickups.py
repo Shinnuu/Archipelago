@@ -5,7 +5,7 @@ the disc, the index of each pickup's record and mode byte, and the location id
 (BASE_ID + 200 + index). Append only.
 
 Energy dropped by enemies has no placement record and is not here. The intro
-cannot be replayed, so its three stay ordinary pickups.
+cannot be replayed, so clearing it sends whichever of its three were missed.
 """
 from typing import NamedTuple
 
@@ -75,7 +75,7 @@ class Pickup(NamedTuple):
     address: int
     stage: str
     kind: int
-    location: str | None        # None: not a check (the intro)
+    location: str
 
 
 def _build() -> list[Pickup]:
@@ -85,18 +85,17 @@ def _build() -> list[Pickup]:
     seen: dict[tuple[str, int], int] = {}
     out = []
     for index, (address, stage, kind) in enumerate(_PLACED):
-        name = None
-        if stage != names.INTRO:
-            seen[stage, kind] = seen.get((stage, kind), 0) + 1
-            name = f"{stage} - {KIND_NAME[kind]}"
-            if totals[stage, kind] > 1:
-                name += f" {seen[stage, kind]}"
+        seen[stage, kind] = seen.get((stage, kind), 0) + 1
+        name = f"{stage} - {KIND_NAME[kind]}"
+        if totals[stage, kind] > 1:
+            name += f" {seen[stage, kind]}"
         out.append(Pickup(index, address, stage, kind, name))
     return out
 
 
 PICKUPS = _build()
 PICKUP_BY_ADDRESS = {p.address: p for p in PICKUPS}
+INTRO_PICKUPS = [p for p in PICKUPS if p.stage == names.INTRO]
 
 # The run of energy along the top of Frost Walrus's opening.
 WALRUS_UPPER_ROUTE = [PICKUP_BY_ADDRESS[a].location
@@ -105,5 +104,4 @@ WALRUS_UPPER_ROUTE = [PICKUP_BY_ADDRESS[a].location
 
 def pickup_checks(character: int) -> list[Pickup]:
     """The pickups that are locations for this character."""
-    return [p for p in PICKUPS if p.location is not None
-            and (character == names.ZERO or p.address not in ZERO_ONLY)]
+    return [p for p in PICKUPS if character == names.ZERO or p.address not in ZERO_ONLY]

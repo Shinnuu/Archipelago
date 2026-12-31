@@ -70,6 +70,8 @@ class SeedData(NamedTuple):
     music: dict[str, str] = {}              # place -> theme
     character: int = 0
     palettes: dict[str, str] = {}           # by name in palettes.TARGETS -> preset
+    # Seeds made before 0.2.0 have no locations for the intro's three pickups.
+    intro_pickups: bool = False
 
 
 def seed_identity(seed_name: str, slot: int) -> bytes:
@@ -88,7 +90,7 @@ def ap_block(seed: SeedData) -> bytes:
     block[OFF_ACCESS] = seed.starting_access
     block[OFF_GREY] = ~seed.starting_access & 0xFF
     for pickup in PICKUPS:
-        check = seed.pickupsanity and pickup.stage != names.INTRO
+        check = seed.pickupsanity and (seed.intro_pickups or pickup.stage != names.INTRO)
         block[OFF_PICKUP_MODE + pickup.index] = 0 if check else 1
         at = OFF_PICKUP_TABLE + 2 * pickup.index
         block[at:at + 2] = (pickup.address & 0xFFFF).to_bytes(2, "little")

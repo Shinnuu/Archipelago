@@ -14,7 +14,7 @@ class MMX4Location(Location):
 #   +100..179   per-stage blocks of 10, in names.STAGES order: boss, Heart Tank,
 #               capsule, tank, second capsule or tank, (free), rematch
 #   +180..184   endgame bosses, in names.ENDGAME_LOCATIONS order
-#   +203..239   loose pickups, +200 + their index on the disc
+#   +200..239   loose pickups, +200 + their index on the disc
 location_table: dict[str, int] = {names.INTRO_CLEAR: BASE_ID}
 location_stage: dict[str, str] = {names.INTRO_CLEAR: names.INTRO}
 
@@ -40,8 +40,7 @@ for _i, (_name, _stage) in enumerate(zip(names.ENDGAME_LOCATIONS, (
         names.FINAL_WEAPON_1, names.FINAL_WEAPON_1))):
     _add(_name, 180 + _i, _stage)
 for _p in PICKUPS:
-    if _p.location is not None:
-        _add(_p.location, 200 + _p.index, _p.stage)
+    _add(_p.location, 200 + _p.index, _p.stage)
 
 
 def locations_for(character: int, rematch_checks: bool, pickupsanity: bool) -> list[str]:
@@ -69,6 +68,6 @@ location_groups = {
     "Tanks": {names.tank_location(s, t) for s, t, _b in names.TANKS},
     "Endgame Bosses": set(names.ENDGAME_LOCATIONS),
     "Rematches": {names.rematch_location(s) for s in names.STAGES},
-    "Pickups": {p.location for p in PICKUPS if p.location is not None},
+    "Pickups": {p.location for p in PICKUPS},
     **{stage: {n for n, s in location_stage.items() if s == stage} for stage in names.STAGES},
 }

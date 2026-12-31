@@ -20,7 +20,9 @@ Beat Sigma. The final stages open once all eight Mavericks are down, as in the o
 | Armor capsules | 5 | 5 |
 | Colonel, Double or Iris, General | 4 | 3 |
 | Rematches (optional) | 8 | 8 |
-| Loose energy and 1-UPs (optional) | 36 | 37 |
+| Loose energy and 1-UPs (optional) | 39 | 40 |
+
+The intro stage cannot be replayed. With Pickupsanity on, clearing it sends any of its three pickups you missed.
 
 Zero has no armor in this game, but the capsules are still checks for him: they appear in the same places, and
 touching one sends its check.
@@ -40,7 +42,7 @@ touching one sends its check.
   | Twin Slasher | Twin Slasher | Shippuuga |
 
 - Five armor parts, for X only: helmet, body, legs, and both arm upgrades. If you own both arm upgrades, press
-  Select on the stage select to switch between them.
+  Select on the stage select to switch between Stock Charge and Plasma Shot. The client says which one is on.
 - Eight Heart Tanks, two Sub Tanks, the W Tank and the EX Tank.
 - Access Codes for each stage, if you turn on Stage Unlocks.
 - The Ultimate Armor for X or Black Zero for Zero, if you turn on Secret Armors In Pool.
@@ -57,4 +59,5 @@ A Maverick's health, damage and weaknesses are the same in his stage and in his 
 
 ## When do items take effect?
 Weapons, tanks and Heart Tanks work as soon as they arrive. Armor appears the next time you enter a stage or
-respawn, and the Ultimate Armor the next time a stage loads. Nothing is given during the intro stage; it is all waiting for you on the stage select.
+respawn, and the Ultimate Armor the next time a stage loads. During the intro stage weapons wait; they are there
+when you reach the stage select.

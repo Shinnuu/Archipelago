@@ -20,7 +20,8 @@ class TestTables(unittest.TestCase):
 
     def test_published_ids_do_not_move(self) -> None:
         expected = {
-            names.INTRO_CLEAR: 0, "Web Spider - Boss Defeated": 100, "Web Spider - Armor Capsule": 102,
+            names.INTRO_CLEAR: 0, "Intro Stage - Large Life Energy": 200, "Intro Stage - 1-UP": 201,
+            "Intro Stage - Full Life Energy": 202, "Web Spider - Boss Defeated": 100, "Web Spider - Armor Capsule": 102,
             "Frost Walrus - W Tank": 113, "Frost Walrus - EX Tank": 114, "Magma Dragoon - Armor Capsule": 132,
             "Storm Owl - Armor Capsule (Plasma Shot)": 164, "Slash Beast - Rematch": 176,
             names.COLONEL_1: 180, names.GENERAL: 184, "Web Spider - Large Life Energy": 203,
@@ -35,8 +36,8 @@ class TestTables(unittest.TestCase):
     def test_location_counts(self) -> None:
         self.assertEqual(len(locations_for(names.X, False, False)), 30)
         self.assertEqual(len(locations_for(names.ZERO, False, False)), 29)
-        self.assertEqual(len(pickup_checks(names.X)), 36)
-        self.assertEqual(len(pickup_checks(names.ZERO)), 37)
+        self.assertEqual(len(pickup_checks(names.X)), 39)
+        self.assertEqual(len(pickup_checks(names.ZERO)), 40)
         self.assertEqual(len(WALRUS_UPPER_ROUTE), 11)
 
     def test_pickup_order_is_the_disc_table_order(self) -> None:
@@ -235,6 +236,18 @@ class TestPlainSeed(MMX4TestBase):
         seed = seed_data(self.world)
         self.assertEqual(set(seed.options), {"exit_stage_anytime", "text_skip", "skip_intro_videos"})
         self.assertFalse(seed.boss_life or seed.boss_attack or seed.weapon_scale or seed.weaknesses or seed.music)
+        self.assertFalse(seed.pickupsanity or seed.intro_pickups)
+
+
+class TestIntroPickups(MMX4TestBase):
+    options = {"character": "zero", "pickupsanity": True}
+
+    def test_they_are_locations_and_the_disc_is_told(self) -> None:
+        from ..Rom import seed_data
+        seed = seed_data(self.world)
+        self.assertTrue(seed.pickupsanity and seed.intro_pickups)
+        for name in ("Large Life Energy", "1-UP", "Full Life Energy"):
+            self.assertTrue(self.can_reach_location("Intro Stage - " + name))
 
 
 class TestLifeBars(unittest.TestCase):

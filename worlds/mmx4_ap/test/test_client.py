@@ -10,9 +10,11 @@ from .. import client as c
 from .. import disc, names
 from ..items import item_table
 from ..locations import location_table, locations_for
-from ..pickups import PICKUP_BY_ADDRESS, PICKUPS
+from ..pickups import INTRO_PICKUPS, PICKUP_BY_ADDRESS, PICKUPS
 
 SEED = "TESTSEED"
+# Clearing the intro sends all of these, because it is only ever played once.
+INTRO = {names.INTRO_CLEAR, *(p.location for p in INTRO_PICKUPS)}
 WALRUS_EX = names.tank_location(names.WALRUS, names.EX_TANK)
 
 
@@ -33,6 +35,10 @@ class FakeContext:
         self.finished_game = False
         self.sent: list[dict] = []
         self.deaths: list[str] = []
+
+    @property
+    def server_locations(self) -> set[int]:
+        return self.missing_locations | self.checked_locations
 
     def set_notify(self, *keys: str) -> None:
         for key in keys:
@@ -99,7 +105,12 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
                 self.put(at, value)
             return True
 
-        for name, fake in (("read", read), ("guarded_write", guarded_write)):
+        self.shown: list[str] = []
+
+        async def display_message(_ctx, message):
+            self.shown.append(message)
+
+        for name, fake in (("read", read), ("guarded_write", guarded_write), ("display_message", display_message)):
             patcher = patch.object(c.bizhawk, name, fake)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -128,7 +139,7 @@ class ClientTest(unittest.IsolatedAsyncioTestCase):
 
     async def settle(self) -> None:
         """Past the first contact, with the intro already sent."""
-        self.ctx.checked_locations.add(location_table[names.INTRO_CLEAR])
+        self.ctx.checked_locations |= {location_table[n] for n in INTRO}
         await self.poll()
 
 
@@ -150,10 +161,10 @@ class TestIdentification(ClientTest):
 
     async def test_the_same_seed_but_another_slot_is_refused(self) -> None:
         self.ctx.slot = 2
-        self.ctx.checked_locations.add(location_table[names.INTRO_CLEAR])
+        self.ctx.checked_locations |= {location_table[n] for n in INTRO}
         self.engine(c.E_KILLS, 1)
         await self.poll(4)
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
 
     async def test_wrong_character(self) -> None:
         await self.settle()
@@ -162,7 +173,7 @@ class TestIdentification(ClientTest):
         self.ctx.give(names.SOUL_BODY)
         with self.assertLogs("Client", "ERROR"):
             await self.poll(4)
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
         self.assertEqual(self.e(c.E_AP_WEAPONS), 0)
 
 
@@ -173,21 +184,54 @@ class TestChecks(ClientTest):
         self.assertFalse(self.ctx.checked_locations)
         self.engine(c.E_STORY, 2)
         await self.poll()
+        self.assertEqual(self.ctx.checked, INTRO)
+
+    async def test_an_intro_pickup_sends_only_itself(self) -> None:
+        self.engine(c.E_STORY, 1)
+        self.engine(c.E_STAGE, 0)
+        await self.poll()
+        first, *others = INTRO_PICKUPS
+        self.put(c.BLOCK + disc.OFF_PICKUP_RECORD + first.index, [1])
+        await self.poll()
+        self.assertEqual(self.ctx.checked, {first.location})
+        self.assertEqual(len(others), 2)
+        self.engine(c.E_STORY, 2)                       # cleared, with two of them missed
+        await self.poll()
+        self.assertEqual(self.ctx.checked, INTRO)
+
+    async def test_a_seed_without_the_intro_pickups(self) -> None:
+        """Made by 0.1.0, or with Pickupsanity off: the server must never hear of them."""
+        extra = {location_table[p.location] for p in INTRO_PICKUPS}
+        self.ctx.missing_locations -= extra
+        self.engine(c.E_STORY, 0)
+        await self.poll()
+        self.engine(c.E_STORY, 3)
+        await self.poll()
         self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+
+    async def test_they_do_not_let_held_checks_go(self) -> None:
+        """A save from another seed, on a slot made before they existed: locations the seed
+        does not have are no sign that the save belongs to it."""
+        self.ctx.missing_locations -= {location_table[p.location] for p in INTRO_PICKUPS}
+        self.engine(c.E_KILLS, 3)
+        held = [names.INTRO_CLEAR, names.boss_location(names.STAGES[0]), names.boss_location(names.STAGES[1])]
+        self.ctx.stored_data["mmx4_held_0_1"] = [location_table[n] for n in held]
+        await self.poll(4)
+        self.assertFalse(self.ctx.checked_locations)
 
     async def test_kills_and_hearts(self) -> None:
         await self.settle()
         self.engine(c.E_KILLS, names.STAGE_BIT[names.OWL])
         self.engine(c.E_HEARTS, names.STAGE_BIT[names.BEAST])
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR, names.boss_location(names.OWL),
+        self.assertEqual(self.ctx.checked, {*INTRO, names.boss_location(names.OWL),
                                             names.heart_location(names.BEAST)})
 
     async def test_one_poll_is_never_enough(self) -> None:
         await self.settle()
         self.engine(c.E_KILLS, 1)
         await self.poll(1)
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
         await self.poll(1)
         self.assertIn(names.boss_location(names.SPIDER), self.ctx.checked)
 
@@ -195,7 +239,7 @@ class TestChecks(ClientTest):
         await self.settle()
         self.engine(c.E_TANKS, 0xF0)
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
         for (stage, tank, bit) in names.TANKS:
             self.engine(c.E_TANK_RECORD, bit >> 8)
             await self.poll()
@@ -207,7 +251,7 @@ class TestChecks(ClientTest):
         self.put(c.BLOCK + disc.OFF_CAPSULE + 3, [1])
         self.put(c.BLOCK + disc.OFF_PICKUP_RECORD + pickup.index, [1])
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR, names.CAPSULE_PLASMA, pickup.location})
+        self.assertEqual(self.ctx.checked, {*INTRO, names.CAPSULE_PLASMA, pickup.location})
 
     async def test_story_steps(self) -> None:
         await self.settle()
@@ -232,12 +276,12 @@ class TestChecks(ClientTest):
         await self.settle()
         self.engine(c.E_REMATCH, 1)                     # the boss intro flag in a normal stage
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
         self.engine(c.E_STAGE, 0xC)
         self.engine(c.E_REMATCH, 0)
         self.engine(c.E_REMATCH + 5, 1)
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR, names.rematch_location(names.SPIDER)})
+        self.assertEqual(self.ctx.checked, {*INTRO, names.rematch_location(names.SPIDER)})
         self.engine(c.E_REMATCH + 5, 0)
         self.engine(c.E_SECTION, 1)
         await self.poll()
@@ -250,7 +294,7 @@ class TestChecks(ClientTest):
         self.engine(c.E_STORY, 0x0A)
         self.ctx.give(names.LIGHTNING_WEB)
         await self.poll(5)
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
         self.assertEqual(self.e(c.E_AP_WEAPONS), 0)
 
     async def test_other_screens_are_not_believed(self) -> None:
@@ -259,7 +303,7 @@ class TestChecks(ClientTest):
         for state in (0, 1, 2, 4, 5, 8, 0x0A, 0x0C):
             self.engine(c.E_STATE, state)
             await self.poll(3)
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
 
 
 class TestZeroChecks(ClientTest):
@@ -269,13 +313,13 @@ class TestZeroChecks(ClientTest):
         await self.settle()
         self.engine(c.E_STORY, 4)                       # his video, not a fight
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})
+        self.assertEqual(self.ctx.checked, INTRO)
         game = c.Game(bytes(self.mem[c.ENGINE:c.ENGINE + c.ENGINE_LEN]), bytes(c.PLAYER_LEN),
                       bytes(c.BLOCK_LEN), 6)
-        self.assertEqual(c.collected(game), {names.INTRO_CLEAR})
+        self.assertEqual(c.collected(game), INTRO)
         self.engine(c.E_STORY, 0x0A)
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR, names.COLONEL_2, names.IRIS, names.GENERAL})
+        self.assertEqual(self.ctx.checked, {*INTRO, names.COLONEL_2, names.IRIS, names.GENERAL})
 
 
 class TestGrants(ClientTest):
@@ -292,7 +336,21 @@ class TestGrants(ClientTest):
         self.assertEqual(self.e(c.E_TANKS), 0x90)
         self.assertEqual(self.e(c.E_MAX_HP), 0x24)
         self.assertEqual(self.e(c.E_KILLS), 0)
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR})     # nothing reads back as a check
+        self.assertEqual(self.ctx.checked, INTRO)     # nothing reads back as a check
+
+    async def test_the_charge_shot_is_named_once_both_are_owned(self) -> None:
+        await self.settle()
+        self.ctx.give(names.ARMOR_STOCK)
+        await self.poll(4)
+        self.assertEqual(self.shown, [])
+        self.ctx.give(names.ARMOR_PLASMA)
+        with self.assertLogs("Client", "INFO") as log:
+            await self.poll(4)
+        self.assertEqual(self.shown, ["Charge shot: Stock Charge (Select on the stage select changes it)"])
+        self.assertIn(self.shown[0], log.output[-1])
+        self.engine(c.E_ARM_TYPE, 2)                    # what Select does
+        await self.poll(4)
+        self.assertEqual(self.shown[1:], ["Charge shot: Plasma Shot"])
 
     async def test_second_sub_tank_and_full_life(self) -> None:
         await self.settle()
@@ -475,7 +533,7 @@ class TestHeldChecks(ClientTest):
         self.assertFalse(self.ctx.checked_locations)
         self.engine(c.E_KILLS, 0x07)
         await self.poll()
-        self.assertEqual(self.ctx.checked, {names.INTRO_CLEAR, *map(names.boss_location, names.STAGES[:3])})
+        self.assertEqual(self.ctx.checked, {*INTRO, *map(names.boss_location, names.STAGES[:3])})
 
     async def test_nothing_is_sent_before_the_server_answers(self) -> None:
         self.ctx.set_notify = lambda *keys: None

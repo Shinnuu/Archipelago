@@ -15,7 +15,7 @@ EXE_LBA = 30
 
 def seed(**changes) -> disc.SeedData:
     values = dict(identity=disc.seed_identity("SEED", 1).hex(), options=list(OPTION_EDITS),
-                  pickupsanity=True, starting_access=0x04)
+                  pickupsanity=True, intro_pickups=True, starting_access=0x04)
     return disc.SeedData(**{**values, **changes})
 
 
@@ -156,11 +156,19 @@ class TestEdits(unittest.TestCase):
         self.assertEqual(len(block), disc.AP_BLOCK_LEN)
         self.assertEqual((block[disc.OFF_ACCESS], block[disc.OFF_GREY]), (0x04, 0xFB))
         modes = block[disc.OFF_PICKUP_MODE:disc.OFF_PICKUP_MODE + len(PICKUPS)]
-        self.assertEqual([p.stage == names.INTRO for p in PICKUPS], [bool(m) for m in modes])
+        self.assertFalse(any(modes))                             # every one is a check
         end = disc.OFF_PICKUP_TABLE + 2 * len(PICKUPS)
         self.assertEqual(block[end:end + 2], b"\x00\x00")       # the hook stops here
         plain = disc.ap_block(seed(pickupsanity=False))
         self.assertTrue(all(plain[disc.OFF_PICKUP_MODE:disc.OFF_PICKUP_MODE + len(PICKUPS)]))
+
+    def test_a_patch_file_from_0_1_0_keeps_the_intro_ordinary(self) -> None:
+        """Its seed has no locations there, so a check would swallow the pickup."""
+        old = seed()._asdict()
+        del old["intro_pickups"]
+        block = disc.ap_block(disc.SeedData(**old))
+        modes = block[disc.OFF_PICKUP_MODE:disc.OFF_PICKUP_MODE + len(PICKUPS)]
+        self.assertEqual([p.stage == names.INTRO for p in PICKUPS], [bool(m) for m in modes])
 
     def test_identity_depends_on_seed_and_slot(self) -> None:
         self.assertEqual(len({disc.seed_identity(*a) for a in (("A", 1), ("A", 2), ("B", 1), ("A1", 1))}), 4)

@@ -160,5 +160,6 @@ def seed_data(world: "MMX4World") -> disc.SeedData:
         character=world.character,
         **rolled,
         pickupsanity=bool(world.options.pickupsanity),
+        intro_pickups=bool(world.options.pickupsanity),
         starting_access=(names.STAGE_BIT[world.starting_stage] if world.starting_stage
                          else disc.ALL_STAGES))
